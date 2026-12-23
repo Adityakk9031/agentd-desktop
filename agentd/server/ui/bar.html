@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:">
+  <title>agentd</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="bar.css">
+</head>
+<body class="bar-page">
+  <div id="bar" class="bar">
+    <div id="bar-card" class="bar-card" hidden>
+      <div id="bar-said" class="said"></div>
+      <div id="bar-steps" class="activity"></div>
+      <div id="bar-ask"></div>
+      <div id="bar-answer" class="answer"></div>
+    </div>
+    <form id="bar-form" class="bar-row">
+      <button id="bar-mic" class="mic" type="button" title="Talk" aria-label="Talk">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="3" width="5" height="9" rx="2.5"/><path d="M4.5 9.5a5.5 5.5 0 0011 0M10 15v2.5"/></svg>
+      </button>
+      <input id="bar-input" type="text" placeholder="Say or type what you want done" autocomplete="off" spellcheck="false">
+      <button id="bar-stop" class="btn small secondary danger" type="button" hidden>Stop</button>
+      <button id="bar-open" class="icon" type="button" title="Open agentd" aria-label="Open agentd"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4H4v12h12v-4M11 4h5v5M16 4l-7 7"/></svg></button>
+      <button id="bar-hide" class="icon" type="button" title="Hide" aria-label="Hide"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+    </form>
+  </div>
+  <script src="markdown.js"></script>
+  <script src="common.js"></script>
+  <script src="voice.js"></script>
+  <script src="bar.js"></script>
+</body>
+</html>

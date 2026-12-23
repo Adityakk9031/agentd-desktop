@@ -42,6 +42,9 @@
       <button class="nav-item" data-view="tools">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4a3.5 3.5 0 00-3 5.2L4 14.7 5.3 16l5.5-5.5A3.5 3.5 0 0016 7l-2 2-2-2 2-2a3.5 3.5 0 00-1.5-1z"/></svg> Tools
       </button>
+      <button id="voice-open" class="nav-item" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="3" width="5" height="9" rx="2.5"/><path d="M4.5 9.5a5.5 5.5 0 0011 0M10 15v2.5"/></svg> Voice
+      </button>
     </nav>
     <button id="update-badge" class="update-badge" type="button" hidden>Update available</button>
     <div class="status"><span id="status-dot" class="dot"></span><span id="status-text">Connecting…</span></div>
@@ -81,6 +84,7 @@
             </select>
             <span id="mode-chip" class="mode-chip" hidden>Team of agents</span>
             <span class="spacer"></span>
+            <button id="mic" class="mic" type="button" title="Talk to agentd" aria-label="Talk to agentd"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="3" width="5" height="9" rx="2.5"/><path d="M4.5 9.5a5.5 5.5 0 0011 0M10 15v2.5"/></svg></button>
             <button id="send" type="submit" title="Send" aria-label="Send">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg>
             </button>
@@ -260,6 +264,48 @@
     </form>
   </dialog>
 
+  <dialog id="voice-dialog">
+    <form id="voice-form" method="dialog">
+      <h2>Voice</h2>
+      <p class="muted">Speech is turned into text on this computer. The sound is never saved or sent anywhere; only the text goes to the AI you chose.</p>
+      <div class="fields one">
+        <label>Speech model
+          <select id="voice-model">
+            <option value="base">Quick (78 MB download)</option>
+            <option value="small">Better with accents and Hindi, slower (250 MB download)</option>
+          </select>
+        </label>
+        <label>Language you speak
+          <select id="voice-language">
+            <option value="">Detect it</option>
+            <option value="en">English</option>
+            <option value="hi">Hindi</option>
+            <option value="bn">Bengali</option>
+            <option value="ta">Tamil</option>
+            <option value="te">Telugu</option>
+            <option value="mr">Marathi</option>
+            <option value="gu">Gujarati</option>
+            <option value="ur">Urdu</option>
+            <option value="es">Spanish</option>
+            <option value="fr">French</option>
+            <option value="de">German</option>
+            <option value="pt">Portuguese</option>
+            <option value="ar">Arabic</option>
+            <option value="zh">Chinese</option>
+            <option value="ja">Japanese</option>
+          </select>
+        </label>
+        <label class="check"><input id="voice-speak" type="checkbox"> Read answers aloud</label>
+      </div>
+      <p class="muted">In the desktop app, press <b>Ctrl + Shift + Space</b> anywhere to talk to agentd over your other apps. Press <b>Esc</b> twice to stop it while it uses the computer.</p>
+      <p id="voice-status" class="note"></p>
+      <div class="actions end">
+        <button id="voice-close" class="btn secondary" type="button">Close</button>
+        <button id="voice-get" class="btn" type="submit">Turn voice on</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="update-dialog">
     <form method="dialog" id="update-form">
       <h2 id="update-title">A new version is available</h2>
@@ -274,6 +320,8 @@
   </dialog>
 
   <script src="markdown.js"></script>
+  <script src="common.js"></script>
+  <script src="voice.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

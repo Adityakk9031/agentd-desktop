@@ -1,0 +1,130 @@
+"""Instant commands (no model) and speech to text on this computer."""
+
+import hashlib
+import sys
+
+import httpx
+import pytest
+
+from agentd import voice as voice_module
+from agentd.computer import apps, instant
+from agentd.computer.instant import Instant, match
+from agentd.voice import Voice, VoiceError
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+
+
+@pytest.mark.parametrize("said, kind, value", [
+    ("Open Notepad.", "app", "Notepad"), ("hey agentd, open youtube please", "site", "https://www.youtube.com"),
+    ("open my downloads folder", "folder", "downloads"), ("open example.com", "site", "https://example.com"),
+    ("scroll down", "scroll", "down"), ("Scroll up 3 times", "scroll", "up"), ("neeche scroll karo", "scroll", "down"),
+    ("notepad kholo", "app", "notepad"), ("new tab", "keys", "{Ctrl}t"), ("volume up", "media", "volume up"),
+    ("type hello world", "type", "hello world"), ('type "send it, then stop"', "type", "send it, then stop"),
+    ("maximize this window", "window", "maximise"), ("switch to chrome", "switch", "chrome"),
+])
+def test_plain_requests_are_instant(said, kind, value):
+    found = match(said)
+    assert (found.kind, found.value) == (kind, value)
+
+
+@pytest.mark.parametrize("said", [
+    "open notepad and type hello", "type a reply to Anna", "open the report, then fix the totals", "what is this?",
+    "delete the file", "close this window", "send it", "pay now", "open readme.md", "open report.pdf", "run setup.exe",
+    "press alt f4", "shut down the computer", "open a document about dogs", "", "scroll down\nthen delete everything",
+])
+def test_anything_else_goes_to_the_agent(said):
+    assert match(said) is None
+
+
+def test_the_chat_window_does_not_act_on_the_app_behind_it():
+    for said in ("undo", "paste", "scroll down", "type hello", "save it", "maximize"):
+        assert match(said) is not None and match(said, in_front=False) is None
+    assert match("open Notepad", in_front=False) == Instant("app", "Notepad")
+
+
+START_MENU = {"Notepad": "np", "Notepad++": "npp", "Google Chrome": "gc", "Adobe Photoshop 2026": "ps", "Uninstall Foo": "u",
+              "Visual Studio Code": "vs", "Word": "w", "WordPad": "wp", "Outlook": "o", "Outlook (classic)": "oc", "Calculator": "c"}
+
+
+@pytest.mark.parametrize("name, app_id", [
+    ("notepad", "np"), ("NodePad", "np"), ("chrome", "gc"), ("photoshop", "ps"), ("vs code", "vs"), ("word", "w"),
+    ("calculater", "c"), ("the moon", None), ("foo", None), ("spotify", None), ("", None),
+])
+def test_apps_are_found_by_everyday_names_and_never_guessed(name, app_id):
+    found = apps.find(name, START_MENU)
+    assert (found[1] if found else None) == app_id
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_an_unknown_app_or_look_alike_site_goes_to_the_agent(monkeypatch):
+    monkeypatch.setattr(apps, "installed", lambda: dict(START_MENU))
+    assert await instant.run("open spotify") is None
+    assert await instant.run("open paypa1.com") is None
+    monkeypatch.setenv("AGENTD_INSTANT", "0")
+    assert await instant.run("open notepad") is None
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_an_instant_command_runs_without_a_model(monkeypatch):
+    opened = []
+    monkeypatch.setattr(instant.os, "startfile", opened.append)
+    done = await instant.run("open youtube")
+    assert opened == ["https://www.youtube.com"] and done["ok"] and "youtube" in done["answer"]
+
+
+# ------------------------------------------------------------------- voice
+
+def tiny_model(monkeypatch, good=True):
+    body = b"speech model bytes"
+    digest = hashlib.sha256(body if good else b"something else").hexdigest()
+    monkeypatch.setitem(voice_module.MODELS, "base", {"repo": "org/m", "revision": "abc", "files": {"x/a.onnx": (digest, len(body))}})
+    monkeypatch.setattr(voice_module, "installed", lambda: True)
+    asked = []
+
+    def answer(request):
+        asked.append(str(request.url))
+        return httpx.Response(200, content=body)
+
+    return Voice(transport=httpx.MockTransport(answer)), asked
+
+
+def test_the_speech_model_is_downloaded_once_from_a_fixed_version(monkeypatch):
+    v, asked = tiny_model(monkeypatch)
+    assert v.status()["ready"] is False
+    for _ in range(2):
+        v.prepare()
+        v._download.join(5)
+    assert v.status()["ready"] and v.progress == 1.0
+    assert asked == ["https://huggingface.co/org/m/resolve/abc/x/a.onnx"]
+
+
+def test_a_damaged_download_is_thrown_away(monkeypatch):
+    v, _ = tiny_model(monkeypatch, good=False)
+    v.prepare()
+    v._download.join(5)
+    status = v.status()
+    assert status["ready"] is False and "damaged" in status["error"]
+    assert not list(voice_module._folder("base").rglob("*.onnx*"))
+
+
+def test_silence_is_not_turned_into_words(monkeypatch):
+    pytest.importorskip("numpy")
+    v, _ = tiny_model(monkeypatch)
+    with pytest.raises(VoiceError):
+        v.transcribe(bytes(32000))  # not downloaded yet
+    v.prepare()
+    v._download.join(5)
+    monkeypatch.setattr(v, "_load", lambda: pytest.fail("silence must not reach the model"))
+    assert v.transcribe(bytes(64000))["text"] == ""
+    assert v.transcribe(b"")["text"] == ""
+
+
+def test_the_installer_ships_the_speech_engine():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    build = (root / "desktop" / "build_runtime.py").read_text(encoding="utf-8")
+    assert "voice" in build.split("EXTRAS = ")[1].split("\n")[0] and '"onnx_asr"' in build
+    assert "onnx-asr" in (root / "pyproject.toml").read_text(encoding="utf-8")

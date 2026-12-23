@@ -31,6 +31,8 @@ MAX_NOTES = 30
 KEEP_IMAGES = 2              # newest screenshots the model still sees
 KEEP_RESULTS = 6             # newest tool results never cleared
 TRIGGER_TOKENS = 60_000      # clear older results when the conversation grows past this
+CLAUDE_TRIGGER_TOKENS = 40_000  # Claude: the same idea, done by Anthropic (see claude_settings)
+CLAUDE_CLEAR_AT_LEAST = 10_000
 NEVER_CLEARED = ("keep_note", "use_skill")
 CLEARED = ("[Earlier result removed to save space. What mattered is in your task notes (keep_note); "
            "run the tool again if you need it.]")
@@ -150,11 +152,45 @@ class ShrinkOldResults:
             messages[i] = message.model_copy(update={"content": CLEARED, "artifact": None})
 
 
-def context_middleware():
-    """Middleware for create_agent, or None if this LangChain has no context editing."""
+def claude_settings() -> dict:
+    """What Claude requests carry instead of ShrinkOldResults.
+
+    Claude signs its thinking against everything that came before it, so a
+    history we edited is refused ("bound to a different conversation"). The
+    history is sent unchanged and Anthropic clears old tool results on its side.
+    """
+    return {
+        "betas": ["context-management-2025-06-27"],
+        "context_management": {"edits": [{
+            "type": "clear_tool_uses_20250919",
+            "trigger": {"type": "input_tokens", "value": CLAUDE_TRIGGER_TOKENS},
+            "keep": {"type": "tool_uses", "value": KEEP_RESULTS},
+            "clear_at_least": {"type": "input_tokens", "value": CLAUDE_CLEAR_AT_LEAST},  # clearing resets the cache, so make it worth it
+            "exclude_tools": list(NEVER_CLEARED),
+        }]},
+    }
+
+
+def _claude_middleware() -> list:
+    from langchain.agents.middleware import AgentMiddleware
+
+    class ClaudeClearsOldResults(AgentMiddleware):
+        async def awrap_model_call(self, request, handler):
+            return await handler(request.override(model_settings={**request.model_settings, **claude_settings()}))
+
+    try:  # text sent again on every step costs far less once cached
+        from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
+    except ImportError:
+        return [ClaudeClearsOldResults()]
+    return [ClaudeClearsOldResults(), AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore")]
+
+
+def context_middleware(provider: str = "") -> list:
+    """Middleware for create_agent that keeps long tasks short; empty if this LangChain has no context editing."""
     try:
+        if provider == "anthropic":
+            return _claude_middleware()
         from langchain.agents.middleware import ContextEditingMiddleware
     except ImportError:
-        return None
-    return ContextEditingMiddleware(edits=[ShrinkOldResults()])
-
+        return []
+    return [ContextEditingMiddleware(edits=[ShrinkOldResults()])]

@@ -21,11 +21,11 @@ COLLECT = [
     "langchain_core", "langgraph", "langchain_mcp_adapters", "mcp.client", "mcp.server", "mcp.shared",
     "langchain_openai", "langchain_xai", "langchain_google_genai", "langchain_anthropic", "keyring",
 ]  # not all of "mcp" or "langchain": their optional command-line parts need packages we do not ship
-OPTIONAL = ["uiautomation", "comtypes", "playwright", "discord", "slack_sdk"]
+OPTIONAL = ["uiautomation", "comtypes", "playwright", "discord", "slack_sdk", "onnx_asr"]
 
 
 VENV = HERE / "build" / "venv"
-EXTRAS = "models,browser,desktop,channels"
+EXTRAS = "models,browser,desktop,channels,voice"
 
 
 def ensure_clean_env() -> None:
@@ -51,9 +51,11 @@ def main() -> int:
             "--collect-data", "agentd", "--hidden-import", "agentd.server.app", "--hidden-import", "agentd.tools.mcp_server"]
     for package in COLLECT + [p for p in OPTIONAL if importlib.util.find_spec(p)]:
         args += ["--collect-submodules", package]
-    for package in ("playwright", "uiautomation", "certifi", "tiktoken"):
+    for package in ("playwright", "uiautomation", "certifi", "tiktoken", "onnx_asr"):
         if importlib.util.find_spec(package):
             args += ["--collect-data", package]
+    for package in ("onnx-asr",):  # it looks up its own version when a model loads
+        args += ["--copy-metadata", package]
     print("Building the runtime (this takes a few minutes)...", flush=True)
     done = subprocess.run(args, cwd=ROOT)
     if done.returncode != 0:

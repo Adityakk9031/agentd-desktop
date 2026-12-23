@@ -103,6 +103,41 @@ def test_old_long_results_are_cleared_once_the_task_is_long_but_notes_and_recent
 
 
 @pytest.mark.asyncio
+async def test_claude_gets_its_history_back_unchanged(tmp_path, monkeypatch):
+    """Claude signs its thinking against the messages before it: editing old results made long tasks fail."""
+    pytest.importorskip("langchain_anthropic")
+    monkeypatch.setenv("AGENTD_WORKSPACE", str(tmp_path))
+    from agentd.runtime import journal as module
+
+    (tmp_path / "big.txt").write_text("x" * 5000, encoding="utf-8")
+    monkeypatch.setattr(module.ShrinkOldResults, "apply", lambda *a, **k: pytest.fail("history was edited"))
+    sent = []
+
+    settings = {}
+
+    class Recorder(ToolModel):
+        def bind_tools(self, tools, **kwargs):
+            settings.update(kwargs)
+            return self
+
+        def _generate(self, messages, *args, **kwargs):
+            sent.append([m.content for m in messages if m.type != "system"])
+            return super()._generate(messages, *args, **kwargs)
+
+    calls = [call("read_file", i, path="big.txt") for i in range(4)]
+    model = Recorder(messages=iter([*calls, AIMessage(content="done")]))
+    config = ModelsConfig(roles={"default": RoleConfig(parse_spec("anthropic:claude-sonnet-5-6"))})
+    result = await Agent(permissions=PermissionPolicy(), config=config, model_factory=lambda spec: model).run(
+        "read it", gate=ActionGate(mode="auto"))
+    assert result["final_answer"] == "done" and len(sent) == 5
+    for before, after in zip(sent, sent[1:]):
+        assert after[:len(before)] == before  # only ever added to
+    edit = settings["context_management"]["edits"][0]
+    assert edit["type"] == "clear_tool_uses_20250919" and "keep_note" in edit["exclude_tools"]
+    assert "context-management-2025-06-27" in settings["betas"]
+
+
+@pytest.mark.asyncio
 async def test_the_answer_carries_the_journal_and_notes(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTD_WORKSPACE", str(tmp_path))
     (tmp_path / "prices.txt").write_text("shoes 499", encoding="utf-8")

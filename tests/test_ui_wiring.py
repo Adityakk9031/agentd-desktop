@@ -11,6 +11,9 @@ UI = Path(__file__).resolve().parent.parent / "agentd" / "server" / "ui"
 JS = (UI / "app.js").read_text(encoding="utf-8")
 HTML = (UI / "index.html").read_text(encoding="utf-8")
 CSS = (UI / "styles.css").read_text(encoding="utf-8")
+BAR_JS = (UI / "bar.js").read_text(encoding="utf-8")
+BAR_HTML = (UI / "bar.html").read_text(encoding="utf-8")
+SHARED = (UI / "common.js").read_text(encoding="utf-8") + (UI / "voice.js").read_text(encoding="utf-8")
 SERVER = (UI.parent / "app.py").read_text(encoding="utf-8")
 
 
@@ -18,6 +21,34 @@ def test_every_element_the_code_uses_exists_on_the_page():
     used = set(re.findall(r'\$\("([\w-]+)"\)', JS))
     present = set(re.findall(r'\bid="([\w-]+)"', HTML))
     assert used - present == set(), f"app.js uses ids missing from index.html: {sorted(used - present)}"
+
+
+def test_the_bar_uses_only_elements_it_has_and_never_raw_html():
+    used = set(re.findall(r'\$\("([\w-]+)"\)', BAR_JS))
+    present = set(re.findall(r'\bid="([\w-]+)"', BAR_HTML))
+    assert used - present == set()
+    for code in (BAR_JS, SHARED):
+        assert "innerHTML" not in code and "insertAdjacentHTML" not in code
+    assert "default-src 'self'" in BAR_HTML and not re.search(r'(src|href)="https?://', BAR_HTML)
+    for page in (HTML, BAR_HTML):
+        assert page.index('src="common.js"') < page.index('src="voice.js"')
+
+
+def test_the_bar_window_is_named_so_the_agent_will_not_control_it():
+    from agentd.computer.desktop import OWN_TITLES
+
+    assert OWN_TITLES.search(re.search(r"<title>(.*?)</title>", BAR_HTML)[1])
+
+
+def test_the_desktop_app_ships_every_file_it_loads():
+    desktop = UI.parent.parent.parent / "desktop"
+    import json
+
+    shipped = json.loads((desktop / "package.json").read_text(encoding="utf-8"))["build"]["files"]
+    main = (desktop / "main.js").read_text(encoding="utf-8")
+    for name in re.findall(r'__dirname, "([\w.-]+)"', main):
+        if name != "..":
+            assert name in shipped, name
 
 
 def test_every_view_the_menu_opens_exists():
@@ -49,6 +80,9 @@ def test_every_request_the_code_sends_has_a_server_route():
     assert calls, "no API calls found; the pattern needs updating"
     missing = {c for c in calls if c not in routes}
     assert missing == set(), f"app.js calls routes the server does not have: {sorted(missing)}"
+    for method, path in (("GET", "/api/voice"), ("POST", "/api/voice/prepare"), ("POST", "/api/voice/transcribe")):
+        assert (method, path) in routes and path in SHARED
+    assert ("POST", "/api/runs/{}/say") in routes and all("/say`" in code for code in (JS, BAR_JS))
 
 
 def test_page_loads_only_local_files():

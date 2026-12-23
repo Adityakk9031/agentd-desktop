@@ -4,15 +4,15 @@
  *
  * The app starts the agentd runtime as a background process on a random
  * localhost port, protected by a random token, waits until it is ready, and
- * then shows the runtime's own screens (served at /app). When the window
- * closes, the runtime is stopped.
+ * then shows the runtime's own screens (served at /app). Closing the window
+ * keeps agentd ready in the tray (shortcut, automations); Quit there ends it.
  *
  * Runtime lookup order:
  *   1. A bundled runtime in <resources>/runtime/agentd(.exe)   (packaged app)
  *   2. AGENTD_PYTHON, else `python` / `python3`, running `-m agentd`
  */
 
-const { app, BrowserWindow, session, shell, dialog } = require("electron");
+const { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, session, shell, dialog, Tray } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -26,13 +26,22 @@ if (SMOKE) {
   // Tests get their own profile, so they never touch the user's chats and can run while the app is open
   app.setPath("userData", path.join(app.getPath("temp"), "agentd-test-profile"));
 }
+if (E2E && process.env.AGENTD_E2E_AUDIO) {  // a recording stands in for the microphone
+  app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+  app.commandLine.appendSwitch("use-file-for-fake-audio-capture", process.env.AGENTD_E2E_AUDIO + "%noloop");
+}
 const START_TIMEOUT_MS = 180_000;
 const isWindows = process.platform === "win32";
 
 let runtime = null;      // child process
 let runtimeLog = "";     // last output, shown if startup fails
 let mainWindow = null;
+let barWindow = null;    // the floating bar, hidden until its shortcut is pressed
+const BAR_SHORTCUT = process.env.AGENTD_SHORTCUT || "Control+Shift+Space";
+const BAR_WIDTH = 580;
 let quitting = false;
+let tray = null;
+const HIDDEN = process.argv.includes("--hidden");  // started at sign-in: only the tray icon
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -124,14 +133,61 @@ function createWindow() {
     height: 800,
     minWidth: 720,
     minHeight: 480,
-    show: !SMOKE,
+    show: !SMOKE && !HIDDEN,
+    icon: path.join(__dirname, "icon.png"),
     backgroundColor: "#1b1b1a",
     title: "agentd",
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
-  mainWindow.on("closed", () => { mainWindow = null; });
+  mainWindow.on("close", (event) => {
+    if (quitting || !tray) return;
+    event.preventDefault();
+    mainWindow.hide();
+    sayItStays();
+  });
+  for (const event of ["query-session-end", "session-end"]) mainWindow.on(event, () => { quitting = true; });  // Windows is shutting down
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+    if (barWindow) barWindow.destroy();  // the hidden bar must not keep the app running
+  });
   return mainWindow;
+}
+
+// ----------------------------------------------------------------------- tray
+// Closing the window leaves agentd ready: the shortcut opens the bar and automations run on time.
+
+const settingsFile = () => path.join(app.getPath("userData"), "desktop.json");
+const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsFile(), "utf-8")); } catch { return {}; } };
+
+function openMain() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray() {
+  tray = new Tray(path.join(__dirname, "tray.png"));
+  tray.setToolTip("agentd");
+  const atSignIn = app.isPackaged && process.platform !== "linux";  // in development this would register electron.exe itself
+  const entry = { path: process.execPath, args: ["--hidden"] };
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open agentd", click: openMain },
+    { label: `Talk or type (${BAR_SHORTCUT.replace("Control", "Ctrl")})`, click: () => toggleBar() },
+    { type: "separator" },
+    { label: "Start when I sign in", type: "checkbox", visible: atSignIn, checked: atSignIn && app.getLoginItemSettings(entry).openAtLogin,
+      click: (item) => app.setLoginItemSettings({ ...entry, openAtLogin: item.checked }) },
+    { label: "Quit agentd", click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on("click", openMain);
+}
+
+function sayItStays() {  // once, so nobody wonders where it went
+  const settings = readSettings();
+  if (settings.toldAboutTray || !isWindows) return;
+  tray.displayBalloon({ title: "agentd is still ready", content: `Press ${BAR_SHORTCUT.replace("Control", "Ctrl")} to talk or type. To end it, right-click this icon and choose Quit.` });
+  try { fs.writeFileSync(settingsFile(), JSON.stringify({ ...settings, toldAboutTray: true })); } catch { /* it is only a hint */ }
 }
 
 function lockDown(window, origin) {
@@ -147,7 +203,62 @@ function lockDown(window, origin) {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  // The agent's own pages may use the microphone (never the camera or screen) and copy text; nothing else is allowed.
+  const own = (url) => { try { return new URL(url).origin === origin; } catch { return false; } };
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    const sound = permission === "media" && (details.mediaTypes || []).length > 0 && details.mediaTypes.every((t) => t === "audio");
+    callback(own(details.requestingUrl) && (sound || permission === "clipboard-sanitized-write"));
+  });
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) =>
+    own(requestingOrigin) && (permission === "clipboard-sanitized-write" || (permission === "media" && details.mediaType !== "video")));
+}
+
+// ---------------------------------------------------------------- floating bar
+// A small bar over the other apps. It opens without taking the keyboard focus,
+// so "type hello" goes where the user was typing. Screenshots do not include it.
+
+function createBar(origin) {
+  barWindow = new BrowserWindow({
+    width: BAR_WIDTH, height: 76, show: false, frame: false, resizable: false, transparent: true, hasShadow: false,
+    alwaysOnTop: true, skipTaskbar: true, fullscreenable: false, maximizable: false, minimizable: false, title: "agentd",
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false,
+                      preload: path.join(__dirname, "bar-preload.js") },
+  });
+  barWindow.setAlwaysOnTop(true, "screen-saver");
+  barWindow.setContentProtection(true);
+  barWindow.on("page-title-updated", (event) => event.preventDefault());  // the agent recognises its own windows by this title
+  barWindow.on("close", (event) => { if (!quitting && mainWindow) { event.preventDefault(); hideBar(); } });
+  barWindow.on("closed", () => { barWindow = null; });
+  barWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+  barWindow.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: "deny" }; });
+  return barWindow.loadURL(`${origin}/app/bar.html`);
+}
+
+const fromBar = (event) => barWindow && event.sender === barWindow.webContents;
+ipcMain.on("bar:hide", (event) => { if (fromBar(event)) hideBar(); });
+ipcMain.on("bar:show", (event) => { if (fromBar(event) && !barWindow.isVisible()) barWindow.showInactive(); });  // a question or an answer
+ipcMain.on("bar:open-app", (event) => { if (fromBar(event)) { hideBar(); openMain(); } });
+ipcMain.on("bar:height", (event, height) => {
+  if (!fromBar(event) || !Number.isFinite(height)) return;
+  const box = barWindow.getBounds();
+  const wanted = Math.round(Math.max(76, Math.min(height, 520)));
+  if (wanted !== box.height) barWindow.setBounds({ x: box.x, y: box.y + box.height - wanted, width: BAR_WIDTH, height: wanted });  // grows upwards
+});
+
+function hideBar() {
+  if (!barWindow || !barWindow.isVisible()) return;
+  barWindow.webContents.executeJavaScript("barHidden()").catch(() => {});
+  barWindow.hide();
+}
+
+function toggleBar() {
+  if (!barWindow) return;
+  if (barWindow.isVisible()) return hideBar();
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const { height } = barWindow.getBounds();
+  barWindow.setBounds({ x: Math.round(area.x + (area.width - BAR_WIDTH) / 2), y: area.y + area.height - height - 18, width: BAR_WIDTH, height });
+  barWindow.showInactive();
+  barWindow.webContents.executeJavaScript("barShown()", true).catch(() => {});
 }
 
 async function showMessage(window, message, detail = "") {
@@ -177,11 +288,16 @@ async function boot() {
     await startRuntime(port, token);
   } catch (error) {
     if (SMOKE) { console.error(`SMOKE FAIL: ${error.message}\n${runtimeLog}`); app.exit(1); return; }
+    if (HIDDEN) openMain();  // a problem must not stay out of sight
     if (mainWindow) await showMessage(mainWindow, error.message, runtimeLog.trim().split("\n").slice(-12).join("\n"));
     return;
   }
   if (!mainWindow) return;
   await mainWindow.loadURL(`${origin}/app/`);
+  await createBar(origin).catch((error) => console.error(`The floating bar could not open: ${error.message}`));
+  if (!SMOKE && !globalShortcut.register(BAR_SHORTCUT, toggleBar)) console.error(`Another app already uses ${BAR_SHORTCUT}.`);
+
+  if (!SMOKE || E2E) createTray();  // only once everything works: before that, closing the window quits
 
   if (E2E) await e2e(mainWindow);
   else if (SMOKE) await smoke(mainWindow, origin, token);
@@ -205,12 +321,56 @@ async function e2e(window) {
   fs.writeFileSync(path.join(app.getPath("temp"), "agentd-e2e.png"), (await window.webContents.capturePage()).toPNG());
   const note = path.join(e2eDir, "e2e-note.txt");
   report.fileOnDisk = fs.existsSync(note) ? fs.readFileSync(note, "utf-8").trim() : "(file was not created)";
+  if (report.changeOfMind) {
+    const [first, second] = ["e2e-first.txt", "e2e-second.txt"].map((name) => fs.existsSync(path.join(e2eDir, name)));
+    Object.assign(report.changeOfMind, { ok: report.changeOfMind.ok && !first && second, onDisk: { first, second } });
+  }
+  report.bar = await barCheck();
+  // Closing the window hides it, and the tray brings it back
+  window.close();
+  await new Promise((r) => setTimeout(r, 400));
+  const kept = Boolean(mainWindow) && !window.isDestroyed() && !window.isVisible();
+  openMain();
+  report.tray = { ok: kept && window.isVisible(), hiddenNotClosed: kept };
   console.log("E2E REPORT " + JSON.stringify(report, null, 1));
   const failed = Object.entries(report).filter(([, value]) => value && value.ok === false).map(([name]) => name);
   console.log(failed.length ? `E2E FAIL: ${failed.join(", ")}` : "E2E OK");
   quitting = true;
   stopRuntime();
   app.exit(failed.length ? 1 : 0);
+}
+
+async function barCheck() {
+  // The floating bar: opens without taking the focus, runs a typed command without a model, and (with a recording) a spoken one
+  try {
+    toggleBar();
+    const result = JSON.parse(await barWindow.webContents.executeJavaScript(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const answered = async (ms) => { for (let i = 0; i < ms / 200; i++) { await wait(200);
+        if (document.querySelector("#bar-answer .md, #bar-answer .error")) return document.getElementById("bar-answer").textContent; } return ""; };
+      const out = {};
+      if (${Boolean(process.env.AGENTD_E2E_AUDIO)}) {
+        out.spoken = await answered(25000);
+        out.heard = document.getElementById("bar-said").textContent;
+      }
+      out.listening = Voice.on;
+      document.getElementById("bar-answer").replaceChildren();
+      document.getElementById("bar-input").value = "open my downloads folder";
+      const started = Date.now();
+      document.getElementById("bar-form").requestSubmit();
+      out.typed = await answered(15000);
+      out.typedMs = Date.now() - started;
+      await wait(300);
+      return JSON.stringify(out);
+    })()`, true));
+    fs.writeFileSync(path.join(app.getPath("temp"), "agentd-bar.png"), (await barWindow.webContents.capturePage()).toPNG());
+    const shown = barWindow.isVisible(), focused = barWindow.isFocused(), height = barWindow.getBounds().height;
+    hideBar();
+    await new Promise((r) => setTimeout(r, 300));
+    const stillListening = await barWindow.webContents.executeJavaScript("Voice.on");
+    const ok = shown && !stillListening && /Opened Downloads/.test(result.typed) && (!process.env.AGENTD_E2E_AUDIO || /^Opened /.test(result.spoken));
+    return { ok, ...result, shown, focused, height, stillListening };
+  } catch (error) { return { ok: false, error: String(error && error.message || error) }; }
 }
 
 async function smoke(window, origin, token) {
@@ -324,13 +484,14 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+    openMain();
   });
   app.whenReady().then(boot).catch((error) => {
     dialog.showErrorBox("agentd could not start", String(error && error.message || error));
     app.exit(1);
   });
-  app.on("activate", () => { if (!mainWindow && !quitting) boot(); });
+  app.on("activate", () => { if (mainWindow) openMain(); else if (!quitting) boot(); });
   app.on("window-all-closed", () => { quitting = true; stopRuntime(); app.quit(); });
   app.on("before-quit", () => { quitting = true; stopRuntime(); });
+  app.on("will-quit", () => globalShortcut.unregisterAll());
 }

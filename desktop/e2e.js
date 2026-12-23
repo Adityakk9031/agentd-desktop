@@ -57,6 +57,26 @@ module.exports = `(async () => {
              actions: (done.querySelector("details summary") || {}).textContent };
   });
 
+  await attempt("changeOfMind", async () => {
+    // Say something else while the agent waits for an answer: the first file must never be written
+    $("new-chat").click(); await wait(300);
+    const folder = window.E2E_DIR.split(String.fromCharCode(92)).join("/");
+    send("Create a text file at " + folder + "/e2e-first.txt containing exactly: one");
+    const first = await waitFor(() => document.querySelector("#messages .ask:not(.done)"), 120000);
+    if (!first) throw new Error("no approval card appeared");
+    $("task").value = "No, call it e2e-second.txt instead"; $("task").dispatchEvent(new Event("input"));
+    const button = $("send").title;
+    $("composer").requestSubmit();
+    const second = await waitFor(() => first.classList.contains("done") && document.querySelector("#messages .ask:not(.done)"), 120000);
+    if (!second) throw new Error("no new question after the change: " + $("messages").textContent.slice(-300));
+    const question = second.querySelector(".q").textContent;
+    [...second.querySelectorAll("button")].find((b) => b.textContent === "Allow once").click();
+    const done = await waitFor(finished, 120000);
+    if (!done) throw new Error("the agent did not finish after the change");
+    return { button, firstCard: first.querySelector(".actions").textContent, question, answer: done.querySelector(".body").textContent.slice(0, 200),
+             mine: [...document.querySelectorAll("#messages .msg.user")].map((m) => m.textContent.slice(0, 60)) };
+  });
+
   await attempt("followUp", async () => {
     send("What exact text did you just put in that file? Answer in one line.");
     const done = await waitFor(finished2, 120000);

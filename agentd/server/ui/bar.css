@@ -1,0 +1,15 @@
+/* The floating bar: a see-through window with one rounded panel at the bottom. */
+html, body.bar-page { background: transparent; height: auto; overflow: hidden; }
+body.bar-page { display: block; }
+.bar { margin: 6px; border: 1px solid var(--border); border-radius: 18px; background: var(--panel); box-shadow: 0 4px 14px rgba(0, 0, 0, .28); overflow: hidden; }
+.bar-row { display: flex; align-items: center; gap: 9px; padding: 11px 12px; -webkit-app-region: drag; }
+.bar-row > * { -webkit-app-region: no-drag; }
+.bar-row input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 15.5px; padding: 4px; }
+.bar-row .icon { background: none; border: 0; color: var(--muted); padding: 5px; display: grid; border-radius: 7px; }
+.bar-row .icon:hover { color: var(--text); background: var(--hover); }
+.bar-card { max-height: 420px; overflow-y: auto; padding: 14px 16px 10px; border-bottom: 1px solid var(--border); font-size: 14px; }
+.bar-card .said { color: var(--muted); margin-bottom: 8px; overflow-wrap: anywhere; }
+.bar-card .activity:empty { display: none; }
+.bar-card .activity { max-height: 110px; overflow-y: auto; }
+.bar-card .ask { margin: 0 0 8px; }
+.bar-card .error { color: var(--bad); }

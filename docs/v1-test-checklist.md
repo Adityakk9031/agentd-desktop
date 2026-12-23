@@ -38,6 +38,27 @@ with the time it happened (the audit log keeps every approval).
       position grid (Paint's canvas has no buttons to read).
 - [ ] The agent cannot control the agentd window itself or a password manager.
 
+- [ ] While it types in Notepad, move the mouse → it waits, then carries on.
+      Press Esc twice → the task stops.
+- [ ] "Show me where the clear button is in Calculator" → a ring appears around
+      it and nothing is clicked.
+
+## 4b. Voice and the floating bar
+- [ ] Click the microphone (or Voice in the sidebar) → turn voice on → the speech
+      model downloads once (78 MB, or 250 MB for "small").
+- [ ] Press Ctrl+Shift+Space over any app → the bar opens. Say "open Notepad" →
+      it opens at once, with no AI used.
+- [ ] Say something bigger ("write a short poem in this window") → the agent does
+      it, and asks first if your access level says so.
+- [ ] Say "stop" while it works → it stops.
+- [ ] While it works, say or type a change ("no, call it plan.txt") → it drops
+      what it had planned and follows the change. The same works in the chat box.
+- [ ] Turn on "Read answers aloud" and talk over an answer → it goes quiet and
+      does what you said. Try it with speakers and with headphones.
+- [ ] Close the window → agentd stays in the tray and Ctrl+Shift+Space still
+      works. Right-click the icon → Quit ends it.
+- [ ] Try your own accent, and Hindi with the "small" model.
+
 ## 5. Browser
 - [ ] "Search for the price of a Raspberry Pi 5 and give me three shops" →
       the browser window opens; you see it working.

@@ -21,7 +21,7 @@ REVIEW_RESULT = {
     "needs_review": True,
     "final_answer": "A drafted answer",
 }
-OK_RESULT = {**REVIEW_RESULT, "needs_review": False, "final_answer": "All done",
+OK_RESULT = {**REVIEW_RESULT, "needs_review": False, "final_answer": "All done", "journal": "1. [files] Reading a.txt",
              "verification": {**REVIEW_RESULT["verification"], "confidence": 0.95}}
 
 
@@ -94,6 +94,49 @@ def test_single_task_round_trip(server):
     reply = client.post("/api/submit", json={"task": "say hi"}).json()
     assert reply["final_answer"] == "All done" and reply["needs_review"] is False and reply["approval_id"] is None
     assert ("agent", "say hi", 0) in calls
+    assert reply["journal"] == "1. [files] Reading a.txt"  # the app sends it back with follow-ups
+
+
+def test_default_effort_in_the_chat_box_means_the_configured_one(server, monkeypatch):
+    client, _, _ = server
+    from agentd.models.config import current_effort
+
+    module = sys.modules["agentd.server.app"]
+    monkeypatch.setenv("AGENTD_EFFORT", "medium")
+    seen = []
+
+    async def run(task, **kwargs):
+        seen.append(current_effort())
+        return dict(OK_RESULT)
+
+    monkeypatch.setattr(module.workflow_service, "run_agent", run)
+    for effort in ("", "high"):
+        client.post("/api/submit", json={"task": "hi", "effort": effort})
+    assert seen == ["medium", "high"]
+
+
+def test_an_instant_command_never_reaches_a_model(server, monkeypatch):
+    client, _, calls = server
+    from agentd.computer import instant
+
+    async def run(text, in_front=True):
+        return {"answer": "Scrolled down.", "ok": True, "kind": "scroll", "seconds": 0.1} if in_front and text == "scroll down" else None
+
+    monkeypatch.setattr(instant, "run", run)
+    reply = client.post("/api/submit", json={"task": "scroll down", "source": "bar"}).json()
+    assert reply["final_answer"] == "Scrolled down." and reply["model"] == "instant"
+    assert not any("scroll down" in str(c) for c in calls)
+    client.post("/api/submit", json={"task": "scroll down"})  # in the chat window it is a message for the agent
+    assert any("scroll down" in str(c) for c in calls)
+
+
+def test_voice_routes_answer_plainly_before_voice_is_set_up(server, monkeypatch, tmp_path):
+    client, _, _ = server
+    monkeypatch.setenv("AGENTD_VOICE_DIR", str(tmp_path / "none"))
+    assert client.get("/api/voice").json()["ready"] is False
+    assert client.post("/api/voice/transcribe", content=bytes(32000)).status_code == 409
+    assert client.post("/api/voice/transcribe", content=bytes(61 * 32000 + 40000)).status_code == 413
+    assert client.post("/api/voice/prepare", json={"model": "../x"}).status_code == 400
 
 
 def test_team_task_returns_agents_and_live_progress(server):
@@ -214,3 +257,10 @@ def test_full_access_does_not_ask(server):
     reply = client.post("/api/submit", json={"task": "write a note", "run_id": "run-auto", "access": "auto"}).json()
     assert reply["final_answer"] == "written"
     assert not any(e["type"] == "approval" for e in client.get("/api/runs/run-auto").json()["events"])
+
+
+def test_saying_something_to_a_finished_or_unknown_task_is_refused(server):
+    client, _, _ = server
+    client.post("/api/submit", json={"task": "say hi", "run_id": "done-run"})
+    for run_id in ("done-run", "nobody"):  # the app then sends it as a new task
+        assert client.post(f"/api/runs/{run_id}/say", json={"text": "and one more thing"}).status_code == 409

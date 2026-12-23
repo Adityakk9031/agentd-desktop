@@ -876,3 +876,54 @@ Still not in version 1:
   Slack driving the agent, a third-party MCP server added in the app, a saved
   login on a real site. See docs/v1-test-checklist.md.
 - README.md updated for version 1.0.0 (2026-11-25).
+
+## 18. Voice, instant commands and taking over (Skydive review, 2026-12-24)
+
+OpenAI Skydive (14 Dec 2026) controls the computer by voice inside the ChatGPT
+app, watching the screen as live video. Open-source projects of the same kind,
+by GitHub stars on 23 Dec 2026: Freefall 41.4k, Opensky 7.8k, DeskDive 5.8k,
+open-skydive 4.8k, divemakeup 1.4k, MiniSkydive 871, AnyDive 761,
+Valen-Team/open-skydive 667, localdive 619, Jiwa 457, openSkydive 275,
+Benson 211, Doppio 137, opendive 132, Mikuda 66. Parts of the source were read
+for Freefall, Opensky, AnyDive, localdive, MiniSkydive and Doppio; the others by
+README or licence only.
+Nothing was taken from divemakeup, whose licence terms are unclear.
+
+Built:
+- **Taking over**: use the mouse or keyboard and the agent waits; Esc twice stops
+  the task (`agentd/computer/takeover.py`).
+- **Floating bar**: Ctrl+Shift+Space over any app, for talking or typing
+  (`desktop/main.js`, `ui/bar.*`; the Windows environment variable
+  `AGENTD_SHORTCUT` changes the keys). It is hidden from screen captures.
+- **Voice**: Whisper on this computer, downloaded once (78 or 250 MB). Sound is
+  neither saved nor sent anywhere. Answers can be read aloud with Windows voices.
+- **Instant commands**: open an app, site or folder, scroll, volume, new tab and
+  similar, with no model call (`agentd/computer/instant.py`).
+- **Faster desktop work**: `desktop_do` runs up to 10 known steps after one
+  question. `desktop_wait_for` waits for text; `desktop_point_out` shows where
+  something is.
+- **Correct a running task**: type or say something while the agent works. It
+  drops a waiting question, stops typing part-way (and knows how far it got),
+  skips planned steps, then goes on from your message
+  (`agentd/runtime/steering.py`, `POST /api/runs/{id}/say`). Single agent only;
+  a team can only be stopped.
+- **Talk over spoken answers**: the microphone stays on while an answer is read
+  aloud, and agentd's own words are filtered out by comparing the text
+  (`ui/voice.js`).
+- **Tray**: closing the window keeps agentd ready, so the shortcut and
+  automations go on working; "Start when I sign in" and Quit are in its menu.
+- **Password boxes are blacked out** in the pictures the model sees.
+- **Claude on long tasks**: we used to remove old screenshots from the history.
+  Current Claude models refuse an edited history, so for Claude the history is
+  now sent unchanged, Anthropic clears old results on its side, and prompt
+  caching is on (`agentd/runtime/journal.py`).
+- **Fixes**: follow-ups in the app now carry the steps of the turn before;
+  "Effort: default" in the chat box now means `AGENTD_EFFORT` when that is set.
+
+Where Skydive still does more: it watches live video and acts while you are
+still talking. agentd works from the window's controls and still pictures, and
+starts when you finish a sentence. Ideas left for later: a live voice model
+(OpenAI Realtime or Gemini Live) on the user's own key, desktop tools for other
+AI apps over MCP, and a benchmark run (MiniSkydive's Skydive-Arena is offline
+and Apache-2.0). Taking over, instant commands that act on
+other apps, and desktop control are Windows only.

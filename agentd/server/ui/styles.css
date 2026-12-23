@@ -211,6 +211,7 @@ dialog .note { margin: 8px 0 0; }
 .act.fail .mark { background: var(--bad); width: 8px; height: 8px; margin: 6px 3px 0; }
 .act .text { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; }
 .act.fail .text { color: var(--bad); }
+.act.note { color: var(--text); padding-left: 23px; }
 .ask { border: 1px solid var(--warn); border-radius: 14px; background: var(--panel); padding: 14px 16px; margin: 6px 0 12px; box-shadow: var(--shadow); }
 .ask .q { font-weight: 650; }
 .ask pre { margin: 8px 0 0; padding: 10px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
@@ -268,3 +269,15 @@ dialog pre.notes:empty { display: none; }
 .md table { overflow-wrap: normal; word-break: normal; }
 .md th:first-child, .md td:first-child { white-space: nowrap; font-weight: 600; }
 .md td { min-width: 90px; }
+
+/* ------------------------------------------------------------------- voice */
+.mic { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border);
+  background: none; color: var(--muted); }
+.mic:hover { color: var(--text); border-color: var(--accent); }
+.mic.on { color: var(--accent-text); background: var(--accent); border-color: var(--accent);
+  box-shadow: 0 0 0 calc(var(--level, 0) * 9px) var(--accent-soft); }
+.mic.busy { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
+dialog .fields.one { display: grid; gap: 12px; margin-bottom: 14px; }
+dialog label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+dialog label.check input { width: auto; }

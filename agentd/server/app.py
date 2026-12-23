@@ -70,6 +70,13 @@ async def lifespan(app: FastAPI):
     global scheduler
     scheduler = AutomationScheduler(automation_store, run_automation_task, approval_queue)
     scheduler.start()
+    if API_TOKEN:  # the desktop app: have the app list and the speech model ready before the first request
+        import threading
+
+        from agentd.computer import apps
+        from agentd.voice import voice
+
+        threading.Thread(target=lambda: (apps.installed(), voice.warm()), name="agentd-warm", daemon=True).start()
     active = list(channel_manager.channels.keys())
     logger.info(f"Chat channels active: {active or 'none (set TELEGRAM/DISCORD/SLACK tokens to enable)'}")
 
@@ -156,8 +163,9 @@ class TaskRequest(BaseModel):
     mode: str = "agent"   # "agent" (one tool-using agent) or "team" (several agents)
     run_id: Optional[str] = None  # lets the app follow progress at /api/runs/{run_id}
     access: str = "ask"   # "ask": pause before changing anything; "smart": a reviewer approves routine actions; "auto": act without asking
-    effort: Optional[str] = None  # "low" | "medium" | "high"; empty = the model's own default
+    effort: Optional[str] = None  # "low" | "medium" | "high"; empty = AGENTD_EFFORT, else the model's own default
     history: Optional[list[Dict[str, str]]] = None  # earlier turns of this conversation
+    source: str = "chat"  # "chat" (the main window) or "bar" (the floating bar and voice, over the user's other apps)
 
 
 class SubmitResponse(BaseModel):
@@ -170,6 +178,7 @@ class SubmitResponse(BaseModel):
     agents: Optional[list[Dict[str, Any]]] = None
     actions: Optional[list[Dict[str, Any]]] = None
     model: Optional[str] = None
+    journal: Optional[str] = None  # the steps really taken; the app sends them back with follow-ups
 
 
 @app.get("/api/status")
@@ -479,6 +488,19 @@ async def answer_action(run_id: str, action_id: str, request: ActionDecision):
     return {"ok": True}
 
 
+class Said(BaseModel):
+    text: str
+
+
+@app.post("/api/runs/{run_id}/say")
+async def say_to_run(run_id: str, request: Said):
+    """Say something to the agent while it works: a correction, an addition or a question."""
+    gate = GATES.get(run_id)
+    if gate is None or not gate.say(request.text):
+        raise HTTPException(status_code=409, detail="That task can no longer take in something new")
+    return {"ok": True}
+
+
 @app.get("/api/runs/{run_id}")
 async def run_progress(run_id: str):
     """Progress events of a team run (planning, agents starting and finishing)."""
@@ -549,6 +571,67 @@ async def run_automation(automation_id: str):
     return _automation_json(automation_store.get(automation_id))
 
 
+async def _instant(request: TaskRequest) -> Optional[SubmitResponse]:
+    """Plain requests ("open Notepad", "scroll down") are done at once, without a model."""
+    from agentd.computer import instant
+    from agentd.runtime.agent import Agent
+
+    done = await instant.run(request.task, in_front=request.source == "bar")
+    if done is None:
+        return None
+    audit_log.log(node="instant", event=f"{done['kind']}: {request.task}"[:500], value=done["answer"][:200],
+                  outcome="done" if done["ok"] else "failed")
+    action = {"id": "instant", "tool": "instant", "summary": done["answer"], "ok": done["ok"], "preview": "", "args": {}}
+    result = Agent._result(request.task, done["answer"], [action], [], "instant")
+    return SubmitResponse(plan=result["plan"], executor_results=result["executor_results"], verification=result["verification"],
+                          final_answer=done["answer"], actions=result.get("actions"), model="instant")
+
+
+# ------------------------------------------------------------------ voice
+
+class VoiceSetup(BaseModel):
+    model: str = "base"  # "base" (78 MB, quick) or "small" (250 MB, better with accents and Hindi)
+
+
+@app.get("/api/voice")
+async def voice_status():
+    """Whether speech to text is ready, and how far a download has got."""
+    from agentd.voice import voice
+
+    return voice.status()
+
+
+@app.post("/api/voice/prepare")
+async def voice_prepare(request: VoiceSetup):
+    """Download a speech model (once). Speech is then turned into text on this computer."""
+    from agentd.voice import VoiceError, voice
+
+    try:
+        voice.prepare(request.model)
+    except VoiceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return voice.status()
+
+
+@app.post("/api/voice/transcribe")
+async def voice_transcribe(request: Request, language: str = ""):
+    """Text for 16 kHz mono 16-bit sound sent as the request body. The sound is not kept."""
+    from agentd.voice import MAX_SECONDS, RATE, VoiceError, voice
+
+    sound = bytearray()
+    async for chunk in request.stream():
+        sound += chunk
+        if len(sound) > (MAX_SECONDS + 1) * RATE * 2:
+            raise HTTPException(status_code=413, detail="That was too long. Speak for up to a minute at a time.")
+    try:
+        return await asyncio.to_thread(voice.transcribe, bytes(sound), language)
+    except VoiceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"Speech to text failed: {type(exc).__name__}: {exc}")
+        raise HTTPException(status_code=500, detail="Could not turn that into text. Try again.")
+
+
 @app.post("/api/submit", response_model=SubmitResponse)
 async def submit_task(request: TaskRequest, http_request: Request):
     """
@@ -564,12 +647,16 @@ async def submit_task(request: TaskRequest, http_request: Request):
     """
     try:
         logger.info(f"Task ({request.mode}): '{request.task[:120]}'")
+        if request.mode != "team":
+            done = await _instant(request)
+            if done is not None:
+                return done
         # Stop means stop: when the app cancels the request, the run is cancelled.
         from agentd.models.config import reset_effort, set_effort
         from agentd.safety.gate import ActionGate
 
         # The run's tasks copy this setting when they are created just below
-        effort_token = set_effort(request.effort) if request.effort is not None else None
+        effort_token = set_effort(request.effort) if request.effort else None  # empty: AGENTD_EFFORT decides
         events = _track_run(request.run_id)
         # Without a run id nobody can answer a question, so changing actions are declined
         gate = ActionGate(mode=request.access, on_event=events.append, interactive=bool(request.run_id), audit_log=audit_log)
@@ -609,6 +696,7 @@ async def submit_task(request: TaskRequest, http_request: Request):
             agents=result.get("agents"),
             actions=result.get("actions"),
             model=result.get("model"),
+            journal=result.get("journal"),
             plan=result["plan"],
             executor_results=result["executor_results"],
             verification=result["verification"],

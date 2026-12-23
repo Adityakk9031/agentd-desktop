@@ -2,40 +2,7 @@
 // The screens for agentd. Runs in the desktop app (Electron) and in a browser.
 // All text from the agent is inserted with textContent, never as HTML.
 
-const TOKEN = (window.agentd && window.agentd.token) || "";
-const $ = (id) => document.getElementById(id);
-
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key === "class") node.className = value;
-    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else if (value !== false && value != null) node.setAttribute(key, value === true ? "" : value);
-  }
-  for (const child of children.flat()) {
-    if (child != null && child !== false) node.append(child.nodeType ? child : String(child));
-  }
-  return node;
-}
-
-async function api(path, options = {}) {
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
-  const response = await fetch(path, { ...options, headers });
-  const text = await response.text();
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
-  if (!response.ok) throw new Error((data && data.detail) || `Request failed (${response.status})`);
-  return data;
-}
-
-const pill = (text, kind) => el("span", { class: `pill ${kind || ""}` }, text);
-const percent = (n) => `${Math.round((Number(n) || 0) * 100)}%`;
-function note(id, kind, text) { $(id).className = "note " + (kind || "muted"); $(id).textContent = text || ""; }
-const store = {
-  get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
-  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* full or blocked */ } },
-};
+// Shared helpers ($, el, api, store, pill) are in common.js; microphone and speech are in voice.js.
 
 // ------------------------------------------------------------------ sessions
 // A session is one conversation. mode: "single" (Chat) or "team" (Agents).
@@ -322,10 +289,11 @@ function activityFeed(runId) {
         if (event.type === "action") addAction(event.id, event.summary, "running");
         else if (event.type === "action_done" && rows.has(event.id)) rows.get(event.id).className = "act " + (event.ok ? "ok" : "fail");
         else if (event.type === "approval") question(event);
+        else if (event.type === "note") list.append(el("div", { class: "act note" }, event.text));
         else if (event.type === "reviewed") addAction("reviewed-" + list.childElementCount, "Approved by the reviewer: " + event.title, "ok reviewed");
         else if (event.type === "approval_resolved") {
           const card = asks.querySelector(`[data-ask="${event.id}"]`);
-          if (card && !card.classList.contains("done")) { card.classList.add("done"); card.querySelector(".actions").replaceChildren(pill(event.decision === "deny" ? "Denied" : "Allowed", event.decision === "deny" ? "fail" : "ok")); }
+          if (card && !card.classList.contains("done")) { card.classList.add("done"); card.querySelector(".actions").replaceChildren(pill({ deny: "Denied", changed: "You said something else" }[event.decision] || "Allowed", ["deny", "changed"].includes(event.decision) ? "fail" : "ok")); }
         }
       }
     },
@@ -411,6 +379,7 @@ function approvalActions(id, container) {
 }
 
 taskInput.addEventListener("input", () => {
+  showSend();
   taskInput.style.height = "auto";
   taskInput.style.height = `${taskInput.scrollHeight}px`;
 });
@@ -419,15 +388,46 @@ taskInput.addEventListener("keydown", (event) => {
 });
 
 let running = null; // AbortController of the task in progress
+let next = "";      // written just as a task ended: sent right after it
+
+// While the agent works the button is "Stop"; once you write something it sends that to the agent
+const telling = () => Boolean(running && !running.team && taskInput.value.trim());
+function showSend() {
+  $("send").classList.toggle("stop", Boolean(running) && !telling());
+  $("send").title = !running ? "Send" : telling() ? "Tell the agent" : "Stop";
+  taskInput.placeholder = running && !running.team ? "Add or correct something while it works" : IDLE_TEXT;
+}
+const IDLE_TEXT = taskInput.placeholder;
+
+async function tell(text) {
+  const run = running;
+  taskInput.value = ""; taskInput.style.height = "auto";
+  showSend();
+  try {
+    await api(`/api/runs/${run.runId}/say`, { method: "POST", body: JSON.stringify({ text }) });
+    addMessage("user", el("div", { class: "body" }, text));
+    messages.append(run.waiting);  // the work goes on below what you said
+    record({ kind: "user", text });
+    messages.scrollTop = messages.scrollHeight;
+  } catch {  // it had just finished
+    taskInput.value = text;
+    if (running) next = text; else $("composer").requestSubmit();
+  }
+}
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (running) { running.abort(); return; } // the button is "Stop" while a task runs
+  if (telling()) return tell(taskInput.value.trim());
+  if (running) {
+    if (!taskInput.value.trim() || event.submitter) { next = ""; running.abort(); }  // an agent team can only be stopped
+    return;
+  }
   const task = taskInput.value.trim();
   if (!task) return;
   taskInput.value = ""; taskInput.style.height = "auto";
   running = new AbortController();
-  $("send").classList.add("stop"); $("send").title = "Stop";
+  running.team = mode === "team";
+  showSend();
   addMessage("user", el("div", { class: "body" }, task));
   record({ kind: "user", text: task });
 
@@ -439,6 +439,7 @@ $("composer").addEventListener("submit", async (event) => {
   const board = team ? teamBoard() : null;
   const feed = activityFeed(runId);
   const waiting = addMessage("agent", board ? board.node : null, feed.node, el("div", { class: "working" }, el("span", { class: "spinner" }), label));
+  running.waiting = waiting;
   let seen = 0;
   const timer = setInterval(async () => {
     label.textContent = `Working… ${Math.round((Date.now() - started) / 1000)}s`;
@@ -468,6 +469,7 @@ $("composer").addEventListener("submit", async (event) => {
     });
     record({ kind: "result", result });
     if (current === session) { waiting.remove(); renderResult(result); }
+    Voice.speak(result.final_answer || "");
   } catch (error) {
     const text = error.name === "AbortError" ? "Stopped." : error.message;
     record({ kind: "error", text });
@@ -475,10 +477,89 @@ $("composer").addEventListener("submit", async (event) => {
   } finally {
     clearInterval(timer);
     running = null;
-    $("send").classList.remove("stop"); $("send").title = "Send";
+    showSend();
     taskInput.focus();
     refreshStatus();
+    if (next && current === session) { next = ""; $("composer").requestSubmit(); }
   }
+});
+
+// --------------------------------------------------------------------- voice
+
+function micOff() {
+  Voice.stop();
+  $("mic").classList.remove("on", "busy");
+  $("mic").title = "Talk to agentd";
+}
+
+async function micOn() {
+  Voice.hush();
+  const status = await api("/api/voice");
+  if (!status.ready) return openVoice();
+  $("mic").classList.add("on");
+  $("mic").title = "Listening. Click to stop.";
+  try {
+    await Voice.listen({
+      onLevel: (level) => $("mic").style.setProperty("--level", level.toFixed(2)),
+      onThinking: (busy) => $("mic").classList.toggle("busy", busy),
+      onError: (error) => { micOff(); addMessage("agent error", el("div", { class: "body" }, error.message)); },
+      onText: (text) => {  // one sentence, then it is sent
+        if (running && Voice.isStop(text)) { micOff(); running.abort(); return; }
+        micOff();
+        taskInput.value = (taskInput.value.trim() + " " + text).trim();
+        $("composer").requestSubmit();
+      },
+    });
+  } catch (error) {
+    micOff();
+    const why = error.name === "NotAllowedError" ? "agentd may not use the microphone. Allow it in Windows Settings, Privacy & security, Microphone."
+      : error.name === "NotFoundError" ? "No microphone was found." : error.message;
+    addMessage("agent error", el("div", { class: "body" }, why));
+  }
+}
+$("mic").addEventListener("click", () => (Voice.on ? micOff() : micOn()));
+
+async function openVoice() {
+  $("voice-language").value = store.get("agentd.voice.language", "");
+  $("voice-speak").checked = store.get("agentd.voice.speak", false);
+  note("voice-status", "muted", "");
+  $("voice-dialog").showModal();
+  try { showVoice(await api("/api/voice")); }
+  catch (error) { note("voice-status", "fail", error.message); }
+}
+function showVoice(status) {
+  if (status.ready) $("voice-model").value = status.model;
+  const chosen = status.models.find((m) => m.id === $("voice-model").value);
+  $("voice-get").disabled = status.downloading || !status.available;
+  $("voice-get").hidden = chosen.ready;
+  if (!status.available) note("voice-status", "fail", "Voice needs two more packages: pip install agentd-desktop[voice]");
+  else if (chosen.ready) note("voice-status", "ok", "Voice is on. Click the microphone and speak.");
+}
+$("voice-open").addEventListener("click", openVoice);
+$("voice-close").addEventListener("click", () => $("voice-dialog").close());
+$("voice-model").addEventListener("change", async () => {
+  const status = await api("/api/voice");
+  $("voice-get").hidden = status.models.find((m) => m.id === $("voice-model").value).ready;
+  note("voice-status", "muted", "");
+});
+$("voice-language").addEventListener("change", () => store.set("agentd.voice.language", $("voice-language").value));
+$("voice-speak").addEventListener("change", () => store.set("agentd.voice.speak", $("voice-speak").checked));
+$("voice-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("voice-get").disabled = true;
+  try {
+    showVoice(await Voice.prepare($("voice-model").value, (done) =>
+      note("voice-status", "muted", `Downloading the speech model… ${percent(done)}`)));
+  } catch (error) { note("voice-status", "fail", error.message); }
+  $("voice-get").disabled = false;
+});
+
+// The floating bar saves its conversations in the same place
+window.addEventListener("storage", (event) => {
+  if (event.key !== "agentd.sessions.v2") return;
+  const saved = store.get("agentd.sessions.v2", []);
+  sessions = current ? [current, ...saved.filter((s) => s.id !== current.id)] : saved;
+  renderRecents();
 });
 
 // ------------------------------------------------- chat box: provider + model

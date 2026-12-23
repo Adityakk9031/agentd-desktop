@@ -173,4 +173,4 @@ def test_the_installer_ships_what_desktop_control_needs():
     extra = _re.search(r"^desktop = \[(.*)\]$", pyproject, _re.M).group(1).lower()
     assert "uiautomation" in extra and "pillow" in extra and "psutil" in extra
     build = (Path(__file__).resolve().parent.parent / "desktop" / "build_runtime.py").read_text(encoding="utf-8")
-    assert '"models,browser,desktop,channels"' in build
+    assert '"models,browser,desktop,channels,voice"' in build

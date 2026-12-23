@@ -20,6 +20,7 @@ from typing import Optional, Tuple
 THICKNESS = 4
 COLOUR = "#ff8a00"
 LINGER_MS = 1500
+POINT_MS = 6000
 
 _commands: "queue.Queue" = queue.Queue()
 _thread: Optional[threading.Thread] = None
@@ -33,6 +34,12 @@ def enabled() -> bool:
 def show_frame(rect: Tuple[int, int, int, int]) -> None:
     if enabled() and _start():
         _commands.put(("show", rect))
+
+
+def point_at(rect: Tuple[int, int, int, int], label: str) -> None:
+    """Put a ring and a label around something for a few seconds, to show the user where it is."""
+    if sys.platform == "win32" and _start():
+        _commands.put(("point", (rect, label)))
 
 
 def hide_frame_soon() -> None:
@@ -85,7 +92,45 @@ def _run() -> None:
 
     edges = [bar() for _ in range(4)]
     tab = bar("agentd is using this window")
-    pending = {"hide": None}
+    pending = {"hide": None, "point": None}
+    # The ring is drawn on a window whose background colour is see-through
+    clear = "#010203"
+    ring = tk.Toplevel(root)
+    ring.overrideredirect(True)
+    ring.attributes("-topmost", True)
+    ring.attributes("-transparentcolor", clear)
+    canvas = tk.Canvas(ring, bg=clear, highlightthickness=0)
+    canvas.pack(fill="both", expand=True)
+    ring.withdraw()
+    ring.update_idletasks()
+    _click_through(ring)
+    ring.attributes("-transparentcolor", clear)
+    note = tk.Toplevel(root)
+    note.overrideredirect(True)
+    note.attributes("-topmost", True)
+    note_text = tk.Label(note, bg=COLOUR, fg="black", font=("Segoe UI", 12, "bold"), padx=10, pady=4)
+    note_text.pack()
+    note.withdraw()
+    note.update_idletasks()
+    _click_through(note)
+
+    def point(rect, label):
+        pad = 10
+        left, top_, right, bottom = rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad
+        width, height = max(40, right - left), max(40, bottom - top_)
+        canvas.delete("all")
+        canvas.create_rectangle(3, 3, width - 3, height - 3, outline=COLOUR, width=5)
+        ring.geometry(f"{width}x{height}+{left}+{top_}")
+        note_text.configure(text=label)
+        note.update_idletasks()
+        above = top_ - note.winfo_reqheight() - 4
+        note.geometry(f"+{max(0, left)}+{above if above > 0 else bottom + 4}")
+        for widget in (ring, note):
+            widget.deiconify()
+            widget.lift()
+        if pending["point"] is not None:
+            root.after_cancel(pending["point"])
+        pending["point"] = root.after(POINT_MS, lambda: (ring.withdraw(), note.withdraw()))
 
     def place(rect):
         left, top_, right, bottom = rect
@@ -110,6 +155,9 @@ def _run() -> None:
         try:
             while True:
                 command, rect = _commands.get_nowait()
+                if command == "point":
+                    point(*rect)
+                    continue
                 if pending["hide"] is not None:
                     root.after_cancel(pending["hide"])
                     pending["hide"] = None

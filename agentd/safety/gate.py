@@ -11,14 +11,19 @@ The gate lives outside the model: nothing the model writes can answer it.
 """
 
 import asyncio
+import contextvars
 import uuid
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from agentd.safety.reviewer import REVIEWABLE  # logins, services, purchases and hand-overs always ask
 
 ASK, AUTO, SMART = "ask", "auto", "smart"
 MODES = (ASK, AUTO, SMART)
 ONCE, ALWAYS, DENY = "once", "always", "deny"
+CHANGED = "changed"  # the user gave a new instruction instead of answering
+MAX_SAID = 4000
+# Set around one tool call by agentd.runtime.steering, to learn that its question was dropped
+SUPERSEDED: contextvars.ContextVar = contextvars.ContextVar("agentd_superseded", default=None)
 
 
 class ActionGate:
@@ -41,6 +46,10 @@ class ActionGate:
         self.timeout = timeout_seconds
         self.pending: Dict[str, asyncio.Future] = {}
         self.allowed_kinds: set = set()     # kinds the user allowed for the rest of this task
+        self.stopped = False                # the user stopped the task (Esc twice)
+        self.on_stop: Optional[Callable[[], None]] = None
+        self.said: List[str] = []           # what the user said during the task and the agent has not read yet
+        self.listening = False              # True while the agent can still take in something new
 
     def _emit(self, event: Dict[str, Any]) -> None:
         if self.on_event:
@@ -55,6 +64,8 @@ class ActionGate:
 
     async def request(self, kind: str, title: str, detail: str = "", force: bool = False) -> bool:
         """True when the action may run. ``force`` asks even with full access (payments, handing over to the user)."""
+        if self.stopped:
+            return False
         if not force and (self.mode == AUTO or kind in self.allowed_kinds):
             self._record(kind, title, "allowed")
             return True
@@ -78,7 +89,9 @@ class ActionGate:
         if decision == ALWAYS and not force:
             self.allowed_kinds.add(kind)
         self._emit({"type": "approval_resolved", "id": action_id, "decision": decision})
-        self._record(kind, title, "denied" if decision == DENY else "approved")
+        if decision == CHANGED and SUPERSEDED.get() is not None:
+            SUPERSEDED.get()["superseded"] = True
+        self._record(kind, title, "approved" if decision in (ONCE, ALWAYS) else "denied")
         return decision in (ONCE, ALWAYS)
 
     async def _reviewed(self, kind: str, title: str, detail: str) -> bool:
@@ -98,11 +111,37 @@ class ActionGate:
 
     def resolve(self, action_id: str, decision: str) -> bool:
         """Answer a pending request. False if there is no such request."""
+        return decision in (ONCE, ALWAYS, DENY) and self._settle(action_id, decision)
+
+    def _settle(self, action_id: str, decision: str) -> bool:
         future = self.pending.get(action_id)
-        if future is None or future.done() or decision not in (ONCE, ALWAYS, DENY):
+        if future is None or future.done():
             return False
         future.get_loop().call_soon_threadsafe(lambda: future.done() or future.set_result(decision))
         return True
+
+    def say(self, text: str) -> bool:
+        """Give the running task something new to take into account. False when it can no longer take it in."""
+        text = text.strip()[:MAX_SAID]
+        if not text or self.stopped or not self.listening:
+            return False
+        self.said.append(text)
+        self.task += f"\nLater the user added: {text}"  # the reviewer judges actions against this too
+        self._emit({"type": "heard", "text": text})
+        for action_id in list(self.pending):
+            self._settle(action_id, CHANGED)
+        return True
+
+    def take_said(self) -> List[str]:
+        said, self.said = self.said, []
+        return said
+
+    def stop(self) -> None:
+        """End the task now: refuse what is waiting and anything after it. Safe to call from any thread."""
+        self.stopped = True
+        self.cancel_all()
+        if self.on_stop:
+            self.on_stop()
 
     def cancel_all(self) -> None:
         for action_id in list(self.pending):
