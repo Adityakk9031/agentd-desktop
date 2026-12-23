@@ -917,6 +917,10 @@ Built:
   Current Claude models refuse an edited history, so for Claude the history is
   now sent unchanged, Anthropic clears old results on its side, and prompt
   caching is on (`agentd/runtime/journal.py`).
+- **Quicker replies**: the built-in tool server is started once instead of for
+  every message, and libraries load at start-up. "Reply with one word" with
+  Claude Sonnet on a 2-core i3: first reply 30 s -> 3 s (10 s if sent within
+  seconds of starting), later ones 6 s -> 1.5 s.
 - **Fixes**: follow-ups in the app now carry the steps of the turn before;
   "Effort: default" in the chat box now means `AGENTD_EFFORT` when that is set.
 

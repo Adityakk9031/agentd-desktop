@@ -1,8 +1,8 @@
-"""MCP tool utilities — ONE shared stdio session per request.
+"""MCP tool utilities.
 
-The WorkflowService opens a single session around the whole graph run and
-passes the loaded tools through graph state, so nodes never spawn their own
-subprocesses.
+The built-in tool server is started once and kept running: starting it takes
+seconds, which every message used to pay. The user's own MCP servers are
+connected for each task.
 """
 
 import asyncio
@@ -34,10 +34,72 @@ else:
     )
 
 
+class BuiltInTools:
+    """The built-in tool server, kept running for as long as the event loop it was started in.
+
+    One task owns the connection from start to end, as the MCP library requires;
+    the tools can be called from any task.
+    """
+
+    def __init__(self) -> None:
+        self._loop: Any = None
+        self._owner: Any = None
+        self._ready: Any = None
+
+    async def get(self) -> List[Any]:
+        """The tools; starts the server if it is not running. Raises when it cannot be started."""
+        loop = asyncio.get_running_loop()
+        if self._loop is loop and self._ready is not None and self._ready.done() and not await self._alive():
+            await self.close()
+        if self._loop is not loop or self._ready is None:
+            self._loop, self._ready = loop, loop.create_future()
+            self._owner = loop.create_task(self._own(self._ready))
+        try:
+            return list((await asyncio.shield(self._ready))[1])
+        except Exception:
+            self._ready = None  # try again next time
+            raise
+
+    async def _alive(self) -> bool:
+        if self._ready.cancelled() or self._ready.exception() is not None or self._owner.done():
+            return False
+        try:
+            await asyncio.wait_for(self._ready.result()[0].send_ping(), timeout=5)
+            return True
+        except Exception:
+            return False
+
+    async def _own(self, ready: Any) -> None:
+        try:
+            async with stdio_client(server_params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                tools = await load_mcp_tools(session)
+                logger.info(f"Loaded {len(tools)} tools from MCP server (kept running)")
+                ready.set_result((session, tools))
+                await asyncio.Event().wait()  # until cancelled
+        except BaseException as exc:
+            if not ready.done():
+                ready.set_exception(exc if isinstance(exc, Exception) else RuntimeError("The tool server was stopped"))
+                ready.exception()  # read here, so nobody has to
+            elif isinstance(exc, Exception):
+                logger.warning(f"The built-in tool server stopped: {exc}")
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+
+    async def close(self) -> None:
+        owner, self._owner, self._ready = self._owner, None, None
+        if owner is not None and not owner.done():
+            owner.cancel()
+            await asyncio.wait({owner}, timeout=5)
+
+
+built_in = BuiltInTools()
+
+
 @asynccontextmanager
 async def mcp_tools_session():
     """
-    Open one MCP ClientSession over stdio and yield the loaded tools.
+    Yield the built-in tools and the tools of the user's own MCP servers.
 
     Yields [] when the server cannot be started, so the pipeline can fall back
     to direct tool instances. Errors raised by the *caller* inside the
@@ -47,19 +109,10 @@ async def mcp_tools_session():
     stack = AsyncExitStack()
     tools: List[Any] = []
     try:
-        read, write = await stack.enter_async_context(stdio_client(server_params))
-        session = await stack.enter_async_context(ClientSession(read, write))
-        await session.initialize()
-        tools = await load_mcp_tools(session)
-        logger.info(f"Loaded {len(tools)} tools from MCP server (shared session)")
+        tools = await built_in.get()
     except Exception as exc:
         logger.error(f"Failed to load MCP tools from server: {exc}")
         tools = []
-        try:
-            await stack.aclose()
-        except Exception as close_exc:  # pragma: no cover - best-effort cleanup
-            logger.warning(f"Error closing failed MCP session: {close_exc}")
-        stack = AsyncExitStack()
 
     # The user's own MCP servers. One that fails is skipped; the rest still load.
     tools = list(tools) + await _load_user_servers(stack)

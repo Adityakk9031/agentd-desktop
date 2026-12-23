@@ -41,3 +41,32 @@ async def test_caller_errors_propagate_unchanged():
     with pytest.raises(ValueError, match="real cause"):
         async with mcp_tools_session():
             raise ValueError("real cause")
+
+
+@pytest.mark.asyncio
+async def test_the_tool_server_is_started_once_and_again_if_it_dies(monkeypatch):
+    from agentd.tools import langchain_tools as module
+
+    keeper = module.BuiltInTools()
+    monkeypatch.setattr(module, "built_in", keeper)
+    async with mcp_tools_session() as first:
+        owner = keeper._owner
+    async with mcp_tools_session() as second:
+        assert keeper._owner is owner and {t.name for t in first} == {t.name for t in second}
+
+    owner.cancel()  # the server goes away
+    async with mcp_tools_session() as tools:
+        assert keeper._owner is not owner
+        raw = await next(t for t in tools if t.name == "discord_list_channels").ainvoke({"guild_id": "x"})
+        assert raw
+    await keeper.close()
+
+
+@pytest.mark.asyncio
+async def test_no_tool_server_means_no_tools_not_a_crash(monkeypatch):
+    from agentd.tools import langchain_tools as module
+
+    monkeypatch.setattr(module, "built_in", module.BuiltInTools())
+    monkeypatch.setattr(module, "server_params", module.StdioServerParameters(command="no-such-program-here"))
+    async with mcp_tools_session() as tools:
+        assert not any(t.name.startswith("github_") for t in tools)

@@ -62,6 +62,10 @@ def _folder(model: str) -> Path:
     return Path(os.getenv("AGENTD_VOICE_DIR") or Path("data") / "voice") / f"whisper-{model}"
 
 
+def _chosen_file() -> Path:
+    return _folder("base").parent / "chosen.txt"
+
+
 def _have(model: str) -> bool:
     folder = _folder(model)
     return all((folder / name).is_file() and (folder / name).stat().st_size == size
@@ -80,8 +84,14 @@ class Voice:
         self.error = ""
 
     def choice(self) -> str:
-        """The best model that is ready."""
-        return "small" if _have("small") else "base"
+        """The model the user chose last, else whichever is there."""
+        try:
+            chosen = _chosen_file().read_text(encoding="utf-8").strip()
+        except OSError:
+            chosen = ""
+        if chosen in MODELS and _have(chosen):
+            return chosen
+        return "small" if _have("small") and not _have("base") else "base"
 
     def status(self) -> Dict[str, Any]:
         busy = self._download is not None and self._download.is_alive()
@@ -92,7 +102,7 @@ class Voice:
                            for name, spec in MODELS.items()]}
 
     def prepare(self, model: str = "base") -> None:
-        """Download a speech model in the background."""
+        """Use this speech model from now on; downloads it in the background if it is not there yet."""
         if model not in MODELS:
             raise VoiceError("Unknown speech model.")
         if not installed():
@@ -100,7 +110,12 @@ class Voice:
         with self._start_lock:
             if self._download is not None and self._download.is_alive():
                 return
+            _chosen_file().parent.mkdir(parents=True, exist_ok=True)
+            _chosen_file().write_text(model, encoding="utf-8")
             self.progress, self.error = 0.0, ""
+            if _have(model):
+                self.progress = 1.0
+                return
             self._download = threading.Thread(target=self._fetch, args=(model,), name="agentd-voice", daemon=True)
             self._download.start()
 

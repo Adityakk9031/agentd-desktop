@@ -538,9 +538,12 @@ function showVoice(status) {
 $("voice-open").addEventListener("click", openVoice);
 $("voice-close").addEventListener("click", () => $("voice-dialog").close());
 $("voice-model").addEventListener("change", async () => {
+  const model = $("voice-model").value;
   const status = await api("/api/voice");
-  $("voice-get").hidden = status.models.find((m) => m.id === $("voice-model").value).ready;
+  const ready = status.models.find((m) => m.id === model).ready;
+  $("voice-get").hidden = ready;
   note("voice-status", "muted", "");
+  if (ready) showVoice(await api("/api/voice/prepare", { method: "POST", body: JSON.stringify({ model }) }));  // already here: just use it
 });
 $("voice-language").addEventListener("change", () => store.set("agentd.voice.language", $("voice-language").value));
 $("voice-speak").addEventListener("change", () => store.set("agentd.voice.speak", $("voice-speak").checked));

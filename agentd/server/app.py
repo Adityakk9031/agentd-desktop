@@ -45,6 +45,35 @@ approval_queue: Optional["ApprovalQueue"] = None
 channel_manager: Optional["ChannelManager"] = None
 
 
+async def _warm_up() -> None:
+    """Load what the first message needs, so the user does not wait for it."""
+    def load() -> None:
+        from agentd.computer import apps
+        from agentd.voice import voice
+
+        try:
+            import langchain.agents  # noqa: F401
+            import agentd.computer.browser  # noqa: F401
+            import agentd.computer.desktop  # noqa: F401
+            import agentd.runtime.agent  # noqa: F401
+            from agentd.models.config import load_models_config
+            from agentd.models.factory import build_chat_model
+
+            build_chat_model(load_models_config().chain("worker")[0])  # loads the provider's library; sends nothing
+        except Exception as exc:  # no model chosen yet, or an optional part is missing
+            logger.info(f"Not everything could be loaded ahead of time: {type(exc).__name__}")
+        apps.installed()
+        voice.warm()
+
+    from agentd.tools.langchain_tools import built_in
+
+    try:
+        await built_in.get()
+    except Exception as exc:
+        logger.warning(f"The built-in tools did not start: {exc}")
+    await asyncio.to_thread(load)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start configured chat channels (Telegram / Discord / Slack); stop on exit."""
@@ -70,18 +99,17 @@ async def lifespan(app: FastAPI):
     global scheduler
     scheduler = AutomationScheduler(automation_store, run_automation_task, approval_queue)
     scheduler.start()
-    if API_TOKEN:  # the desktop app: have the app list and the speech model ready before the first request
-        import threading
-
-        from agentd.computer import apps
-        from agentd.voice import voice
-
-        threading.Thread(target=lambda: (apps.installed(), voice.warm()), name="agentd-warm", daemon=True).start()
+    warming = asyncio.create_task(_warm_up()) if API_TOKEN else None  # the desktop app: be ready before the first message
     active = list(channel_manager.channels.keys())
     logger.info(f"Chat channels active: {active or 'none (set TELEGRAM/DISCORD/SLACK tokens to enable)'}")
 
     yield
 
+    if warming is not None:
+        warming.cancel()
+    from agentd.tools.langchain_tools import built_in
+
+    await built_in.close()
     await scheduler.stop()
     await channel_manager.stop_all()
     try:

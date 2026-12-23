@@ -109,6 +109,17 @@ def test_a_damaged_download_is_thrown_away(monkeypatch):
     assert not list(voice_module._folder("base").rglob("*.onnx*"))
 
 
+def test_the_speech_model_you_choose_is_the_one_used(monkeypatch):
+    v, _ = tiny_model(monkeypatch)
+    monkeypatch.setitem(voice_module.MODELS, "small", {**voice_module.MODELS["base"], "revision": "def"})
+    for model in ("base", "small"):
+        v.prepare(model)
+        v._download.join(5)
+        assert v.status()["model"] == model
+    v.prepare("base")  # back to the quick one, without another download
+    assert v.status()["model"] == "base" and Voice().status()["model"] == "base"
+
+
 def test_silence_is_not_turned_into_words(monkeypatch):
     pytest.importorskip("numpy")
     v, _ = tiny_model(monkeypatch)
