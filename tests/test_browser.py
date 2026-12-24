@@ -1,6 +1,7 @@
 """Browser tools against a real (headless) browser and a local test page. No internet."""
 
 import asyncio
+import time
 import re
 
 import pytest
@@ -182,6 +183,30 @@ async def test_the_agent_is_told_whether_something_plays(page):
 
 
 @pytest.mark.asyncio
+async def test_an_advert_is_not_taken_for_the_video_and_waiting_ends_when_it_does(page):
+    """As YouTube does it: the same player loads, shows an advert that can be skipped later, then the video."""
+    await page.evaluate("""() => { document.body.innerHTML = '<div id=p><video></video><button class="x-skip" hidden>Skip</button></div>';
+      const v = document.querySelector('video'), set = o => { for (const [k, x] of Object.entries(o)) Object.defineProperty(v, k, {value: x, configurable: true}); };
+      window.phase = n => { p.className = n < 3 ? 'ad-showing' : ''; document.querySelector('button').hidden = n !== 2;
+        set({readyState: n ? 4 : 0, duration: n < 3 ? 15 : 200, currentTime: n < 3 ? 5 : 1, paused: false, currentSrc: 'blob:x'}); };
+      phase(0); }""")
+    t = tools(ActionGate())
+    assert "Player: loading" in await t["browser_read"].ainvoke({})
+    await page.evaluate("phase(1)")
+    text = await t["browser_read"].ainvoke({})
+    assert "an advert is showing first" in text and "Do not press anything" in text and "0:05" not in text
+    await page.evaluate("setTimeout(() => phase(2), 1200)")
+    begun = time.monotonic()
+    assert "Click its Skip button" in await t["browser_wait"].ainvoke({"seconds": 30})
+    await page.evaluate("setTimeout(() => phase(3), 1200)")
+    assert "Player: playing at 0:01 of 3:20" in await t["browser_wait"].ainvoke({"seconds": 30})
+    assert time.monotonic() - begun < 20
+    begun = time.monotonic()
+    await t["browser_wait"].ainvoke({"seconds": 2})  # nothing to wait for: only the time asked for
+    assert 2 <= time.monotonic() - begun < 8
+
+
+@pytest.mark.asyncio
 async def test_later_pages_and_frames_work_like_the_first(page, tmp_path, monkeypatch):
     """Newer browser libraries number the elements of a second page f1e5 instead of e5."""
     (tmp_path / "inner.html").write_text("<button onclick=\"this.textContent='Pressed inside'\">Inside</button>"
@@ -213,3 +238,48 @@ async def test_a_button_parked_outside_the_page_is_not_waited_for(page):
     assert "outside the visible page" in await use["browser_click"].ainvoke({"ref": ref_of(listing, "shift, alt, K")})
     assert time.monotonic() - started < 5
     assert "In the cart" in await use["browser_click"].ainvoke({"ref": ref_of(listing, '"Add to cart"')})  # far down is fine
+
+
+@pytest.mark.asyncio
+async def test_a_long_page_can_be_read_to_its_end(page):
+    """Scrolling used to show the top of a long page again and again."""
+    await page.evaluate("""() => { document.body.innerHTML = Array.from({length: 900}, (_, i) =>
+      `<p>Paragraph number ${i} about nothing much at all</p>`).join('') + '<table><tr><th>Population</th><td>2,405,665</td></tr></table><button>Last button</button>'; }""")
+    t = tools(ActionGate())
+    first = await t["browser_read"].ainvoke({})
+    assert "Paragraph number 3 " in first and "Last button" not in first and "Part 1 of" in first
+
+    found = await t["browser_find"].ainvoke({"text": "population"})
+    assert "2,405,665" in found and "Paragraph number 3 " not in found and "place(s)" in found
+    assert "not on this page" in await t["browser_find"].ainvoke({"text": "elephants"})
+
+    text, steps = first, 0
+    while "Last button" not in text and steps < 12:
+        text, steps = await t["browser_scroll"].ainvoke({"direction": "down"}), steps + 1
+    assert "Last button" in text and await page.evaluate("scrollY") > 1000
+    ref = re.search(r'button "Last button" \[ref=(\w+)\]', text).group(1)
+    assert "Last button" in await t["browser_click"].ainvoke({"ref": ref})  # and it stays at that part
+    assert "Part 1 of" not in await t["browser_read"].ainvoke({})
+    for _ in range(steps):
+        text = await t["browser_scroll"].ainvoke({"direction": "up"})
+    assert "Paragraph number 3 " in text
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_pops_up_at_the_end_of_a_long_page_is_seen(page):
+    await page.evaluate("""() => { document.body.innerHTML = '<button id=go>Go</button>' + '<p>Some long text about nothing much at all</p>'.repeat(900);
+      go.onclick = () => document.body.insertAdjacentHTML('beforeend', '<button>Accept the terms</button>'); }""")
+    t = tools(ActionGate())
+    ref = re.search(r'button "Go" \[ref=(\w+)\]', await t["browser_read"].ainvoke({})).group(1)
+    text = await t["browser_click"].ainvoke({"ref": ref})
+    assert "in another part of the page" in text and re.search(r'button "Accept the terms" \[ref=\w+\]', text)
+
+
+@pytest.mark.asyncio
+async def test_the_first_tab_is_used_instead_of_left_empty(page, tmp_path, monkeypatch):
+    s = browser.session()
+    await page.evaluate("document.body.innerHTML = ''")
+    assert await s.new_tab() is page and len(s.tabs()) == 1
+    (tmp_path / "a.html").write_text("<p>a</p>", encoding="utf-8")
+    await page.goto((tmp_path / "a.html").as_uri())
+    assert await s.new_tab() is not page and len(s.tabs()) == 2

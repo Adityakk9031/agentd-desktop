@@ -1086,3 +1086,23 @@ passwords and look-alike sites held. What broke, now fixed and covered by tests:
 - **Hindi** (and every other non-English alphabet) was invisible to memory search.
 - Searching a log for the word "shutdown" was refused; searching inside files skipped
   those over 2 MB without saying so, and told whether a word is in a protected file.
+
+## 26. Testing the installed app again (2026-12-25)
+
+About 25 more tasks: messy files, a folder of 3,000 files, Hindi file names, failures,
+automations across a restart, YouTube in Edge and Chrome, tabs, Paint, File Explorer,
+Settings. What broke, now fixed and covered by tests:
+
+- **Long web pages**: the agent got the first 14,000 characters of a page, whatever it
+  scrolled to. Pages now come in parts, `browser_find` looks through the whole page, and
+  something new outside the part in view (a question at the page's end) is reported.
+  Three Wikipedia pages compared: 82 s before, 29 s after.
+- **Adverts**: a YouTube advert looked like the video playing, and a loading player like
+  nothing, so the agent pressed pause. It is now told which it is, and has `browser_wait`.
+- **Stop** ended the task but not the command it was running. The command now ends with
+  everything it started, also when its time runs out.
+- **Hindi and emoji in command output** came back as "????": commands now use UTF-8.
+- **The speech model** held about 720 MB; without its memory reserve about 340 MB, for a
+  few tenths of a second more per phrase.
+- **Model failures** (wrong key, no credit, no internet, busy, chat too long) are said in
+  plain words; the raw text goes to the log.

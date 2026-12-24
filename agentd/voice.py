@@ -168,6 +168,7 @@ class Voice:
 
             options = onnxruntime.SessionOptions()
             options.intra_op_num_threads = max(2, min(8, (os.cpu_count() or 4) // 2))  # leave room for the apps in use
+            options.enable_cpu_mem_arena = False  # its reserve takes 380 MB more, to save a fraction of a second
             self._engine = onnx_asr.load_model("onnx-community/whisper-" + name, path=_folder(name), quantization="int8",
                                                sess_options=options, providers=["CPUExecutionProvider"])
             self._engine_name = name

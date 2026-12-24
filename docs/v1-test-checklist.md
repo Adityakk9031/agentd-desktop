@@ -27,7 +27,11 @@ with the time it happened (the audit log keeps every approval).
       → budget opens in Excel or Google Sheets, and the total is a formula.
 - [ ] "Remember that my sister is Meera", then "forget my sister's name", then in
       a new chat "what is my sister's name?" → it does not know.
-- [ ] Stop button stops a long task.
+- [ ] Stop button stops a long task. A command that is running ends too.
+- [ ] "Play a lofi video on YouTube" → waits for or skips the advert, then says it plays.
+- [ ] "Open the Wikipedia pages of three cities in tabs and compare their population"
+      → finds the numbers without scrolling for long.
+- [ ] Internet off, then ask something → says it cannot reach the provider, in plain words.
 
 ## 3. Access levels
 - [ ] **Ask before acting**: every change asks.

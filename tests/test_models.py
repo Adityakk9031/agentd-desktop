@@ -148,7 +148,7 @@ def test_client_reports_every_failure():
     with pytest.raises(AllModelsFailed) as info:
         client.invoke_text("sys", "hi")
     assert len(info.value.errors) == 2
-    assert "401 bad key" in str(info.value) and "connection refused" in str(info.value)
+    assert "rejected this API key" in str(info.value) and "Could not reach the provider" in str(info.value)
 
 
 def test_client_without_models_explains_how_to_fix():

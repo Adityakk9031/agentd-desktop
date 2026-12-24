@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from agentd.models.config import ModelConfigError, ModelSpec, ModelsConfig, config_version, load_models_config
 from agentd.models.config import current_effort, reset_effort, set_effort
+from agentd.models.errors import explain_error
 from agentd.models.factory import build_chat_model, is_effort_error
 
 logger = logging.getLogger("agentd.models.client")
@@ -139,9 +140,8 @@ class LLMClient:
                     self.logger.warning(f"Answered by fallback {spec.id} after: {'; '.join(errors)}")
                 return message_text(response)
             except Exception as exc:  # any failure -> next model
-                reason = f"{spec.id}: {type(exc).__name__}: {str(exc)[:200]}"
-                self.logger.warning(f"Model failed, trying next: {reason}")
-                errors.append(reason)
+                self.logger.warning(f"Model failed, trying next: {spec.id}: {type(exc).__name__}: {str(exc)[:300]}")
+                errors.append(f"{spec.id}: {explain_error(exc)}")
         raise AllModelsFailed(self.role, errors)
 
     def generate_json(self, system_instruction: str, user_prompt: str) -> Dict[str, Any]:

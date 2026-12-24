@@ -13,6 +13,7 @@ from dotenv import find_dotenv, set_key
 
 from agentd.models import config as model_config
 from agentd.models.config import PROVIDERS, ModelConfigError, ModelSpec, load_models_config, parse_spec
+from agentd.models.errors import explain_error
 
 
 def env_file_path() -> Path:
@@ -67,7 +68,7 @@ def save_model_setting(
                 os.environ.pop(key_env, None)
             else:
                 os.environ[key_env] = previous_key
-        return {"ok": False, "model": spec.id, "message": _friendly_error(exc)}
+        return {"ok": False, "model": spec.id, "message": explain_error(exc)}
 
     # Previous models become fallbacks, in their existing order
     fallbacks = [s.id for s in load_models_config().chain("worker") if s.id != spec.id]
@@ -88,24 +89,6 @@ def save_model_setting(
     clear_catalog_cache()  # a new key changes which lists we can fetch
     message = f"{spec.id} answered: {reply[:40]!r}" if test else f"Now using {spec.id}"
     return {"ok": True, "model": spec.id, "fallbacks": fallbacks, "message": message}
-
-
-def _friendly_error(exc: Exception) -> str:
-    text = str(exc)
-    lowered = text.lower()
-    if "expired" in lowered:
-        return "This API key has expired. Create a new key and try again."
-    if "401" in text or "invalid api key" in lowered or "incorrect api key" in lowered or "unauthorized" in lowered:
-        return "The provider rejected this API key. Check that it was copied completely."
-    if "quota" in lowered or "insufficient" in lowered or "billing" in lowered:
-        return "The key is valid but has no credit or quota left."
-    if "404" in text or "not found" in lowered or "does not exist" in lowered:
-        return "The provider does not know this model name. Check the spelling."
-    if "pip install" in lowered:
-        return text
-    if "connect" in lowered:
-        return "Could not reach the provider. Check the internet connection (or that Ollama is running)."
-    return f"{type(exc).__name__}: {text[:200]}"
 
 
 def save_provider_key(

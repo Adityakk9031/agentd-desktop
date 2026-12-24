@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from agentd.models.client import LLMClient, message_text
 from agentd.models.config import ModelSpec, ModelsConfig, load_models_config
+from agentd.models.errors import explain_error
 from agentd.models.factory import build_chat_model
 from agentd.safety.audit_log import AuditLog
 from agentd.safety.permissions import ALLOW, PermissionPolicy
@@ -206,8 +207,8 @@ class Team:
             except asyncio.TimeoutError:
                 errors.append(f"{spec.id}: took longer than {AGENT_TIMEOUT_SECONDS}s")
             except Exception as exc:
-                errors.append(f"{spec.id}: {type(exc).__name__}: {str(exc)[:160]}")
-                logger.warning(f"[Team] {job['name']} failed on {spec.id}: {errors[-1]}")
+                errors.append(f"{spec.id}: {explain_error(exc)}")
+                logger.warning(f"[Team] {job['name']} failed on {spec.id}: {type(exc).__name__}: {str(exc)[:300]}")
 
         report["error"] = " | ".join(errors) or "no model is configured"
         return report

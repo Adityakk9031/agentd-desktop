@@ -16,6 +16,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -98,6 +100,52 @@ def _safe(func):
         except Exception as exc:
             return f"ERROR: {type(exc).__name__}: {exc}"
     return wrapper
+
+
+# Windows PowerShell otherwise reads and writes text in an old code page: Hindi and emoji come out as "????"
+_UTF8 = ("try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}; "
+         "$OutputEncoding = New-Object Text.UTF8Encoding $false; "
+         "foreach ($c in 'Get-Content','Select-String','Import-Csv','Export-Csv','Set-Content','Add-Content','Out-File') "
+         "{ $PSDefaultParameterValues[$c + ':Encoding'] = 'UTF8' }; ")
+
+
+def _end_tree(process: subprocess.Popen) -> None:
+    """End a command and every program it started."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, stdin=subprocess.DEVNULL,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        import signal
+
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def run_shell(command: str, cwd: str, timeout: float, stop: threading.Event) -> tuple:
+    """Run a command to its end: (exit code, output, errors). The code is None if time ran out or `stop` was set."""
+    if sys.platform == "win32":
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", _UTF8 + command]
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW}
+    else:
+        argv, options = ["bash", "-lc", command], {"start_new_session": True}
+    process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               encoding="utf-8", errors="replace", **options)
+    end = time.monotonic() + timeout
+    while True:
+        try:
+            output, errors = process.communicate(timeout=0.25)
+            return process.returncode, output or "", errors or ""
+        except subprocess.TimeoutExpired:
+            if not stop.is_set() and time.monotonic() < end:
+                continue
+        _end_tree(process)
+        try:
+            output, errors = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # something outside the tree still holds the output
+            output, errors = "", ""
+        return None, output or "", errors or ""
 
 
 def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
@@ -232,24 +280,22 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         cwd = resolve_path(folder)
         if not await gate.request("command", f"Run command in {cwd}", command):
             return "The user declined this command. Do not try it again; tell them what you wanted to do."
-        shell = (["powershell", "-NoProfile", "-NonInteractive", "-Command", command] if sys.platform == "win32"
-                 else ["bash", "-lc", command])
         timeout = max(5, min(int(timeout_seconds), 600))
-
-        def run() -> str:
-            try:
-                done = subprocess.run(shell, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
-                                      errors="replace", stdin=subprocess.DEVNULL)
-            except subprocess.TimeoutExpired:
-                return f"The command was stopped after {timeout} seconds."
-            output = (done.stdout or "") + (("\n[errors]\n" + done.stderr) if done.stderr.strip() else "")
-            return f"exit code {done.returncode}\n{_clip(output.strip(), MAX_OUTPUT) or '(no output)'}"
-
-        return await asyncio.to_thread(run)
+        stop = threading.Event()
+        try:
+            code, output, errors = await asyncio.to_thread(run_shell, command, str(cwd), timeout, stop)
+        except asyncio.CancelledError:
+            stop.set()  # the user pressed Stop: the command ends too, with everything it started
+            raise
+        if code is None:
+            return f"The command was stopped after {timeout} seconds." + (
+                f" It had said:\n{_clip(output.strip(), MAX_OUTPUT)}" if output.strip() else "")
+        output += ("\n[errors]\n" + errors) if errors.strip() else ""
+        return f"exit code {code}\n{_clip(output.strip(), MAX_OUTPUT) or '(no output)'}"
 
     @_safe
-    async def fetch_url(url: str) -> str:
-        """Download a public web page and return its text."""
+    async def fetch_url(url: str, start: int = 0) -> str:
+        """Download a public web page and return its text. Long pages come in parts: give `start` to read on from that character."""
         target = check_url(url)
         async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers={"User-Agent": "agentd/0.1"}) as client:
             response = await client.get(target)
@@ -260,12 +306,16 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
             text = html.unescape(re.sub(r"(?s)<[^>]+>", " ", text))
             text = re.sub(r"[ \t\r\f]+", " ", text)
             text = re.sub(r"\n\s*\n+", "\n", text).strip()
-        return f"[{response.status_code}] {response.url}\n{_clip(text, MAX_READ)}"
+        start = max(0, int(start))
+        part = text[start:start + MAX_READ]
+        left = len(text) - start - len(part)
+        return f"[{response.status_code}] {response.url}\n{part}" + (
+            f"\n...[cut: {left} more characters; read on with start={start + len(part)}]" if left > 0 else "")
 
     @_safe
     async def open_on_computer(target: str) -> str:
-        """Open a file, folder or web address in its usual app on this computer. Asks the user first."""
-        is_url = re.match(r"^https?://", target or "")
+        """Open a file, folder, web address or Windows settings page (like ms-settings:display) in its usual app on this computer. Asks the user first."""
+        is_url = re.match(r"^https?://|^ms-settings:[a-z-]*$", target or "")
         opened = target if is_url else str(resolve_path(target))
         if not is_url and not Path(opened).exists():
             return f"ERROR: '{opened}' does not exist."

@@ -21,6 +21,7 @@ from agentd.safety.keys import load_keys  # noqa: E402
 
 load_keys()  # API keys saved in the OS keychain (a key in .env or the environment wins)
 
+from agentd.models.client import AllModelsFailed
 from agentd.server.origins import allowed_origins, refusal
 from agentd.services.workflow_service import WorkflowService
 from agentd.safety.audit_log import AuditLog
@@ -742,6 +743,8 @@ async def submit_task(request: TaskRequest, http_request: Request):
         raise
     except asyncio.CancelledError:
         raise
+    except AllModelsFailed as e:
+        raise HTTPException(status_code=502, detail="I could not finish this. " + " | ".join(e.errors))
     except Exception as e:
         logger.error(f"Task submission failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Task submission failed: {str(e)}")
