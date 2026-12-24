@@ -205,22 +205,17 @@ window.addEventListener("keydown", (event) => { if (event.key === "Escape" && !r
 window.barShown = () => { open = true; if (!running) $("bar-card").hidden = true; micOn(); };
 window.barHidden = () => { open = false; handsFree = false; micOff(); Voice.hush(); };  // a hidden bar never listens; a running task goes on
 
-// Called when the wake words were heard. unsure: check the sound again before opening.
-window.barCheckWake = async (wav) => {
-  try {
-    const { woken, rest } = Voice.afterWake((await Voice.transcribe(Voice.fromWav(wav))).text);
-    return woken ? { rest } : null;
-  } catch { return null; }
-};
-window.barWoken = async ({ wav, rest, more }) => {
+// Called when the wake words were heard. more: a command followed them, and wav is its sound.
+window.barWoken = async ({ wav, more }) => {
+  let rest = "";
   handsFree = true;
   active = Date.now();
   Voice.chime();
   window.barShown();
-  if (rest === undefined && more) {  // the command was said in the same breath
+  if (more) {  // the command was said in the same breath
     clearCard("");
     $("bar-answer").replaceChildren(el("span", { class: "working" }, el("span", { class: "spinner" }), "One moment…"));
-    try { rest = Voice.afterWake((await Voice.transcribe(Voice.fromWav(wav))).text).rest; }
+    try { rest = Voice.afterName((await Voice.transcribe(Voice.fromWav(wav))).text); }
     catch (error) { return show(error.message, true); }
     if (!running) $("bar-card").hidden = true;
   }

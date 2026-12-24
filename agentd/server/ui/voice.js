@@ -62,6 +62,9 @@ const Voice = (() => {
     return { woken, rest: woken || (named && rest) ? rest : text.trim() };
   }
 
+  // The sound of a command after the wake words may still begin with the end of the name: "D, open YouTube"
+  const afterName = (text) => afterWake(text).rest.replace(/^\W*(?:d|dee|di|de)\b[\s,.!?:-]*/i, "").trim();
+
   // Splits a stream of blocks into sentences by loudness, following the room's own noise level.
   // While agentd itself talks, a long stretch of sound is handed over in pieces (cut = true).
   // onEarly may start on the text during the pause; it returns { text: Promise, instant }.
@@ -240,6 +243,6 @@ const Voice = (() => {
     }
   }
 
-  return { listen, stop, speak, hush, chime, prepare, transcribe, fromWav, afterWake, isStop, isAllow, isDeny, isBye, sentenceFinder, withoutEcho,
+  return { listen, stop, speak, hush, chime, prepare, transcribe, fromWav, afterWake, afterName, isStop, isAllow, isDeny, isBye, sentenceFinder, withoutEcho,
     get on() { return Boolean(mic); }, get talking() { return talking(); } };
 })();

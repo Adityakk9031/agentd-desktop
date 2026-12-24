@@ -19,7 +19,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
-const { listenForWake, SURE } = require("./wake.js");
+const { listenForWake } = require("./wake.js");
 
 const E2E = process.argv.includes("--e2e");      // drive the real screens end to end, print a report, quit
 const SMOKE = process.argv.includes("--smoke") || E2E; // start, check, quit (used by tests)
@@ -56,8 +56,7 @@ function freePort() {
   });
 }
 
-function runtimeCommand(port) {
-  const args = ["serve", "--host", "127.0.0.1", "--port", String(port)];
+function runtimeCommand(...args) {
   const bundled = path.join(process.resourcesPath || "", "runtime", isWindows ? "agentd.exe" : "agentd");
   if (app.isPackaged && fs.existsSync(bundled)) {
     return { command: bundled, args, cwd: app.getPath("userData") };
@@ -70,7 +69,7 @@ function runtimeCommand(port) {
 }
 
 function startRuntime(port, token) {
-  const { command, args, cwd } = runtimeCommand(port);
+  const { command, args, cwd } = runtimeCommand("serve", "--host", "127.0.0.1", "--port", String(port));
   fs.mkdirSync(cwd, { recursive: true });
   runtime = spawn(command, args, {
     cwd,
@@ -198,14 +197,15 @@ function drawTray() {
 const handsFree = { on: false, error: "", stop: null };
 const WAKE_ERRORS = {
   microphone: "No microphone could be used. Connect one, or allow it in Windows Settings, Privacy & security, Microphone.",
-  language: "Windows has no English speech recognition on this computer. Add it in Settings, Time & language, Speech.",
-  failed: "Windows speech recognition stopped working. Try turning this on again.",
+  missing: "Voice needs more packages: pip install agentd-desktop[voice]",
+  failed: "Listening for the wake words stopped working. Try turning this on again.",
 };
 
 function startWake() {  // resolves when it listens, or with what went wrong
   if (!handsFree.on || handsFree.stop || (barWindow && barWindow.isVisible())) return Promise.resolve("");
   return new Promise((resolve) => {
     handsFree.stop = listenForWake({
+      ...runtimeCommand("wake"),
       wav: E2E ? process.env.AGENTD_E2E_WAKE || "" : "",
       onReady: () => { handsFree.error = ""; resolve(""); },
       onWake: (said) => woken(said).catch(() => {}),
@@ -235,17 +235,10 @@ async function setHandsFree(on) {
 }
 const handsFreeState = () => ({ possible: isWindows, on: handsFree.on, error: handsFree.error });
 
-async function woken({ sure, more, wav }) {
-  if (!barWindow) return;
-  const page = barWindow.webContents;
-  let said = { wav, more };
-  if (sure < SURE) {  // sounded like it: the better speech model decides
-    said = await page.executeJavaScript(`barCheckWake(${JSON.stringify(wav)})`);
-    if (!said) return;
-  }
-  if (!handsFree.stop) return;  // turned off, or the bar was opened meanwhile
+async function woken({ more, wav }) {
+  if (!barWindow || !handsFree.stop) return;  // turned off, or the bar was opened meanwhile
   openBar();
-  await page.executeJavaScript(`barWoken(${JSON.stringify(said)})`, true);
+  await barWindow.webContents.executeJavaScript(`barWoken(${JSON.stringify({ more, wav })})`, true);
 }
 
 const fromMain = (event) => mainWindow && event.sender === mainWindow.webContents;

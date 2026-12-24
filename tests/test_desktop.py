@@ -202,3 +202,49 @@ def test_an_app_that_vanishes_while_closing_counts_as_closed(monkeypatch):
     with pytest.raises(OSError):
         desktop._close_window(Gone(), "app")
     desktop.worker().window = None
+
+
+# ------------------------------------------------ typing that did not arrive
+
+
+class _Box:
+    """A text box that shows what it wants to show."""
+
+    def __init__(self, shown):
+        self.shown = shown
+
+    def GetValuePattern(self):
+        if self.shown is None:
+            raise RuntimeError("cannot be read")
+        return type("P", (), {"Value": self.shown})()
+
+
+@pytest.mark.parametrize("shown, warns", [("hello world", False), ("Hello\r world ", False), (None, False),
+                                          ("", True), ("hellllo wd", True)])
+def test_typing_that_did_not_arrive_is_reported(monkeypatch, shown, warns):
+    monkeypatch.setattr(desktop.time, "sleep", lambda s: None)
+    assert ("WARNING" in desktop._arrived(_Box(shown), "hello world")) is warns
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_difficult_text_arrives_whole_in_a_real_app(notepad):
+    path, name = notepad
+    text = "two\nlines  with   spaces\nनमस्ते 🙂 {Enter} + ^ % ~\n" + "\n".join(f"Line {i}: the quick brown fox." for i in range(6))
+    t = {x.name: x for x in desktop.build_desktop_tools(ActionGate(mode="auto"))}
+    for _ in range(8):  # a busy computer draws the window first and its text box a moment later
+        snap = await t["desktop_switch"].ainvoke({"window_title": name})
+        if 'document "' in str(snap):
+            break
+        time.sleep(0.5)
+    ref = re.search(r'document "[^"]*" \[ref=(\w+)\]', str(snap))
+    assert ref, str(snap)[:400]
+    said = str(await t["desktop_type"].ainvoke({"ref": ref.group(1), "text": text}))
+    assert "WARNING" not in said, said[:300]
+    await t["desktop_keys"].ainvoke({"keys": "{Ctrl}s"})
+    for _ in range(20):
+        time.sleep(0.25)
+        got = open(path, encoding="utf-8").read()
+        if got.startswith("two"):
+            break
+    assert re.sub(r"[\r\n]+", "\n", got).strip() == text

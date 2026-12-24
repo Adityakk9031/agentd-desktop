@@ -57,6 +57,12 @@ def test_the_wake_words_are_recognised_and_taken_off():
     assert dict(zip(cases, heard)) == cases
 
 
+def test_the_end_of_the_name_is_taken_off_a_command():
+    cases = {"D, open YouTube": "open YouTube", "Dee. Scroll down.": "Scroll down.", "open YouTube": "open YouTube",
+             "Hey agent D, close this tab": "close this tab", "Delete the last line": "Delete the last line", "D": ""}
+    assert dict(zip(cases, node(f"{json.dumps(list(cases))}.map((t) => Voice.afterName(t))"))) == cases
+
+
 def test_text_starts_during_the_pause_and_a_whole_command_does_not_wait():
     run = """((instant, blocks) => { const out = [], started = []; let n = 0;
       const feed = Voice.sentenceFinder((s, how) => out.push([n, s.length, how.cut, Boolean(how.early)]), null, () => false,

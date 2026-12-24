@@ -47,11 +47,11 @@ In the desktop app, **Ctrl + Shift + Space** opens the bar over any app. If anot
 Turn voice on, then tick **Listen for “Hey agentd”** in the same window or in the tray menu. Say it as "agent dee", on its own or with the command in the same breath.
 
 - **It stops listening** after 30 seconds of quiet, or when you say "go to sleep". Say "stop" to end what it is doing.
-- **The microphone stays on** while this is ticked, and the tray icon's label says so. Windows' own speech recognition listens for the words on your computer. If it is not sure, the speech model above checks the sound before anything opens.
-- **The wake words are English** and need Windows' English speech recognition. What you say after them can be in any language the speech model knows.
+- **The microphone stays on** while this is ticked, and the tray icon's label says so. A small model that comes with the app listens for the words on your computer; it uses about 7% of one processor core on a 2-core laptop, and hears nothing else.
+- **The wake words are English.** What you say after them can be in any language the speech model knows.
 - **While the bar is open, anyone it hears can give it a command**, and so can a video. Keep the access level on "Ask before acting" when others are around. Payments always need a click, never a voice.
 
-It has been measured with computer voices only: 10 of 10 wake phrases heard, and no false wake-up in 18 other sentences. Your voice, accent and room may do better or worse.
+Measured with two computer voices, it heard 83 of 96 wake phrases, among them fast, slow, quiet and noisy ones; most it missed had a second voice almost as loud, or were said very fast. It did not wake once in 1.7 hours of recorded people reading aloud. Your voice, accent and room may do better or worse.
 
 ### Limits
 

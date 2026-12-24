@@ -21,7 +21,7 @@ COLLECT = [
     "langchain_core", "langgraph", "langchain_mcp_adapters", "mcp.client", "mcp.server", "mcp.shared",
     "langchain_openai", "langchain_xai", "langchain_google_genai", "langchain_anthropic", "keyring",
 ]  # not all of "mcp" or "langchain": their optional command-line parts need packages we do not ship
-OPTIONAL = ["uiautomation", "comtypes", "playwright", "discord", "slack_sdk", "onnx_asr"]
+OPTIONAL = ["uiautomation", "comtypes", "playwright", "discord", "slack_sdk", "onnx_asr", "sherpa_onnx", "sounddevice"]
 
 
 VENV = HERE / "build" / "venv"
@@ -54,6 +54,8 @@ def main() -> int:
     for package in ("playwright", "uiautomation", "certifi", "tiktoken", "onnx_asr"):
         if importlib.util.find_spec(package):
             args += ["--collect-data", package]
+    if importlib.util.find_spec("sherpa_onnx"):  # its own copy of onnxruntime must stay beside it
+        args += ["--collect-binaries", "sherpa_onnx"]
     for package in ("onnx-asr",):  # it looks up its own version when a model loads
         args += ["--copy-metadata", package]
     print("Building the runtime (this takes a few minutes)...", flush=True)

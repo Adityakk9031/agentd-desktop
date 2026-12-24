@@ -34,7 +34,7 @@ ollama = ["langchain-ollama>=1.0"]
 xai = ["langchain-xai>=1.0"]
 browser = ["playwright>=1.40"]
 desktop = ["uiautomation>=2.0.29; sys_platform == 'win32'", "pillow>=10.1", "psutil>=5.9"]
-voice = ["onnx-asr>=0.12", "onnxruntime>=1.20", "numpy>=1.26"]  # speech to text on this computer
+voice = ["onnx-asr>=0.12", "onnxruntime>=1.20", "numpy>=1.26", "sherpa-onnx>=1.12", "sounddevice>=0.4.7"]  # speech to text and the wake words, on this computer
 models = ["langchain-openai>=1.0", "langchain-anthropic>=1.0", "langchain-google-genai>=4.0", "langchain-ollama>=1.0", "langchain-xai>=1.0"]
 discord = ["discord.py>=2.3.0"]
 slack = ["slack-sdk>=3.26.0"]
@@ -52,7 +52,7 @@ include = ["agentd*"]
 
 [tool.setuptools.package-data]
 "agentd.server" = ["ui/*"]
-"agentd" = ["skills/*/SKILL.md"]
+"agentd" = ["skills/*/SKILL.md", "wake_model/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,6 +5,7 @@
     agentd chat "task"       run one task end to end and print the answer
     agentd serve             run the HTTP API (localhost by default)
     agentd mcp               run the built-in tools as an MCP server (stdio)
+    agentd wake              listen for "Hey agentd" (used by the desktop app)
     agentd version
 """
 
@@ -52,6 +53,12 @@ def _serve(args: argparse.Namespace) -> int:
 
     uvicorn.run("agentd.server.app:app", host=args.host, port=args.port, reload=args.reload)
     return 0
+
+
+def _wake(args: argparse.Namespace) -> int:
+    from agentd.wake import main as wake
+
+    return wake(args.wav)
 
 
 def _mcp(_: argparse.Namespace) -> int:
@@ -181,6 +188,10 @@ def main(argv=None) -> int:
 
     mcp = sub.add_parser("mcp", help="Run the built-in tools as an MCP server over stdio")
     mcp.set_defaults(func=_mcp)
+
+    wake = sub.add_parser("wake", help="Listen for \"Hey agentd\" and report it (used by the desktop app)")
+    wake.add_argument("--wav", default="", help="Listen to a recording (16 kHz mono) instead of the microphone")
+    wake.set_defaults(func=_wake)
 
     version = sub.add_parser("version", help="Print the version")
     version.set_defaults(func=lambda _: print(__version__) or 0)

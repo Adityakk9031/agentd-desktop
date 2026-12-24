@@ -49,6 +49,11 @@ answer (agentd/server/ui/voice.js) are ideas also found in AnyDive
 (https://github.com/EschatiaLabs/localdive, Apache License 2.0), MiniSkydive
 (https://github.com/MiG-NJU/MiniSkydive, Apache License 2.0) and Doppio
 (https://github.com/bigai-nlco/Doppio, MIT License). No code was copied.
+The wake words are heard by sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx,
+Apache License 2.0) with its keyword model
+sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (Apache License 2.0), shipped
+unchanged in agentd/wake_model/. The microphone is read with sounddevice (MIT
+License), which includes PortAudio (MIT License).
 The wake words and closing tabs by voice are ideas also found in Jiwa
 (https://github.com/AryaBandhu/jiwa, MIT License); starting speech to text during
 the pause is from Opensky. No code was copied from them.

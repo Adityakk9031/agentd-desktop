@@ -268,6 +268,12 @@ def _click(ref: str) -> str:
     return f'Clicked "{_label(control)}".'
 
 
+def _halves(match) -> str:
+    """An emoji as the two key events Windows wants for it."""
+    code = ord(match[0]) - 0x10000
+    return chr(0xD800 + (code >> 10)) + chr(0xDC00 + (code & 0x3FF))
+
+
 def _send_text(text: str, interval: float) -> None:
     """Type as key presses, a few characters at a time, so the user can take over in the middle."""
     import uiautomation as auto
@@ -278,8 +284,27 @@ def _send_text(text: str, interval: float) -> None:
         except UserTookOver as exc:  # so the agent can go on from the right place
             raise UserTookOver(f"{exc} {start} of {len(text)} characters were typed, up to: {text[max(0, start - 30):start]!r}.") from exc
         piece = re.sub(r"([{}])", r"{\1}", text[start:start + 8]).replace("\n", "{Enter}")
+        piece = re.sub("[\U00010000-\U0010ffff]", _halves, piece)
         auto.SendKeys(piece, interval=interval, waitTime=0)
     worker().interrupted()
+
+
+def _arrived(control, text: str) -> str:
+    """What to add to "Typed": nothing when the box shows the text or cannot be read, else a warning.
+    Sending keys only means they were sent (Freefall's users met "typed" with nothing there)."""
+    squash = lambda t: re.sub(r"\s+", " ", t).strip().casefold()  # noqa: E731 - apps change spaces and line ends
+    wanted = squash(text)[-200:]
+    for wait in (0, 0.3, 0.6):  # some apps show it a moment later
+        time.sleep(wait)
+        try:
+            pattern = control.GetValuePattern()
+            shown = pattern.Value if pattern else None
+        except Exception:
+            shown = None
+        if shown is None or not wanted or wanted in squash(shown):
+            return ""
+    return (" WARNING: the box does not show that text" + (f"; it shows: {shown[-200:]!r}" if shown.strip() else "; it is empty")
+            + ". Look again before you say it is done.")
 
 
 def _type(ref: str, text: str, press_enter: bool) -> str:
@@ -289,24 +314,27 @@ def _type(ref: str, text: str, press_enter: bool) -> str:
     _check_window(control.GetTopLevelControl())
     if _is_secret(control):
         raise Blocked("This is a password or security box. The agent may not type into it; ask the user with wait_for_user.")
-    done = False
     try:
         pattern = control.GetValuePattern()
-        if pattern and not pattern.IsReadOnly and "\n" not in text:
-            pattern.SetValue(text)
-            done = True
+        done = bool(pattern and not pattern.IsReadOnly and pattern.SetValue(text.replace("\n", "\r\n")))
+        missing = _arrived(control, text) if done else ""
     except Exception:
-        pass
-    if not done:
+        done, missing = False, ""
+    # Else as key presses; slower the second time, because some apps lose or repeat fast ones (Notepad does).
+    # Several lines are typed once, slowly: where Enter sends, a second try would send them twice.
+    for interval in () if done and not missing else (0.04,) if "\n" in text else (0.01, 0.04):
         control.SetFocus()
         control.Click(simulateMove=False, waitTime=0.2)
         auto.SendKeys("{Ctrl}a", waitTime=0.1)
-        _send_text(text, 0.005)
+        _send_text(text, interval)
         time.sleep(0.2)
-    if press_enter:
+        missing = _arrived(control, text)
+        if not missing:
+            break
+    if press_enter and not missing:
         control.SetFocus()
         auto.SendKeys("{Enter}", waitTime=0.5)
-    return "Typed" + (" and pressed Enter." if press_enter else ".")
+    return "Typed" + (" and pressed Enter." if press_enter and not missing else ".") + missing
 
 
 _KEY = re.compile(r"^(\{(Ctrl|Alt|Shift|Win|Enter|Esc|Tab|Back|Delete|Del|Home|End|PageUp|PageDown|Up|Down|Left|Right|F\d{1,2}|Space)\}|[A-Za-z0-9])+$")
@@ -560,9 +588,10 @@ def _type_text(text: str, press_enter: bool) -> str:
     time.sleep(0.3)  # let the app settle after the click that put the focus there
     _send_text(text, 0.03)
     time.sleep(0.3)
-    if press_enter:
+    missing = _arrived(focused, text)
+    if press_enter and not missing:
         auto.SendKeys("{Enter}", waitTime=0.5)
-    return "Typed" + (" and pressed Enter." if press_enter else ".")
+    return "Typed" + (" and pressed Enter." if press_enter and not missing else ".") + missing
 
 
 def _scroll(x: float, y: float, direction: str, amount: int) -> str:

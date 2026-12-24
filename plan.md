@@ -1003,3 +1003,27 @@ rooms are not measured.
 
 Still behind Skydive: live video, and acting while the user is still talking.
 That needs a live voice model (OpenAI Realtime or Gemini Live) on the user's key.
+
+## 22. Harder tests, and a wake word of our own (2026-12-24)
+
+What users of the other projects report most: typing that is "done" but never
+arrived (Freefall #2809, Opensky #652), misclicks from picture positions (Opensky
+#698, Jiwa #25), stopping on pages that keep moving (Opensky #648), and wake words
+that depend on Windows' speech settings (Jiwa #18). Tested agentd against these.
+
+- **Wake words**: Windows' recogniser learns from what it hears. After an hour of
+  test recordings it no longer heard a voice it had heard 6 of 6 times. Replaced by
+  a 5 MB keyword model (sherpa-onnx) in a process of its own (`agentd wake`,
+  `agentd/wake.py`), which never changes and needs no Windows language pack.
+  Of 96 phrases by two synthetic voices (normal, fast, slow, quiet, fan noise,
+  another voice behind it): 83 heard, against 46 before (many of them unsure). No false wake in
+  1.7 hours of LibriSpeech and 26 minutes of synthetic talk.
+- **Typing is checked**: the box is read back, retried once slowly when a letter was
+  lost or repeated, and the agent is told when the text is not there. Enter is not
+  pressed on wrong text. Several lines are never typed twice, since Enter may send.
+- **Emoji** can be typed.
+- **Planted orders** in a file and in a window were ignored at full access; the agent
+  is now asked to always mention them.
+- An order form was filled in and stopped at "Submit order" at full access.
+
+Not solved: the wake words under a second voice as loud as the user's.
