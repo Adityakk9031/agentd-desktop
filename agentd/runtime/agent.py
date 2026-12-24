@@ -94,7 +94,7 @@ def _summarise_call(name: str, args: Dict[str, Any]) -> str:
     templates = {
         "list_files": "Looking in {path}", "read_file": "Reading {path}", "write_file": "Writing {path}",
         "edit_file": "Editing {path}", "run_command": "Running: {command}", "fetch_url": "Opening {url}",
-        "open_on_computer": "Opening {target}", "remember": "Remembering: {note}",
+        "open_on_computer": "Opening {target}", "download_file": "Downloading {url}", "combine_pdfs": "Joining PDF pages into {save_as}", "remember": "Remembering: {note}",
         "browser_open": "Browser: opening {url}", "browser_read": "Browser: reading the page",
         "browser_click": "Browser: clicking {ref}", "browser_type": "Browser: typing into {ref}",
         "browser_select": "Browser: choosing {option}", "browser_press": "Browser: pressing {key}",

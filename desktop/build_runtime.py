@@ -68,6 +68,8 @@ def main() -> int:
             args += ["--collect-data", package]
     if importlib.util.find_spec("sherpa_onnx"):  # its own copy of onnxruntime must stay beside it
         args += ["--collect-binaries", "sherpa_onnx"]
+    for package in ("pypdfium2", "pypdfium2_raw"):  # the PDF engine is a library beside the Python code
+        args += ["--collect-all", package]
     for package in ("onnx-asr",):  # it looks up its own version when a model loads
         args += ["--copy-metadata", package]
     print("Building the runtime (this takes a few minutes)...", flush=True)

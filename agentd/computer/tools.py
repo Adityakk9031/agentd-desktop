@@ -12,10 +12,12 @@ import asyncio
 import fnmatch
 import functools
 import html
+import mimetypes
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -25,7 +27,8 @@ from typing import List, Optional
 import httpx
 from langchain_core.tools import StructuredTool
 
-from agentd.computer.documents import MAKERS, NOT_TEXT, READERS, DocumentError, edit_document, make_document, read_document
+from agentd.computer import downloads
+from agentd.computer.documents import MAKERS, NOT_TEXT, READERS, DocumentError, combine_pdf, edit_document, make_document, read_document
 from agentd.computer.safety import Blocked, check_command, check_url, is_protected, resolve_path, workspace
 from agentd.safety.gate import ActionGate
 
@@ -100,6 +103,31 @@ def _safe(func):
         except Exception as exc:
             return f"ERROR: {type(exc).__name__}: {exc}"
     return wrapper
+
+
+MAX_FETCHED = 40_000_000  # bytes of a page or PDF that is only read
+_WEB = {"User-Agent": "agentd/0.1"}
+
+
+async def _public_get(client: httpx.AsyncClient, url: str) -> httpx.Response:
+    """Open a public address. Every redirect is checked before it is followed: none may lead back to this computer."""
+    for _ in range(8):
+        response = await client.send(client.build_request("GET", check_url(url)), stream=True, follow_redirects=False)
+        if response.next_request is None:
+            return response
+        url = str(response.next_request.url)
+        await response.aclose()
+    raise Blocked("That address keeps redirecting.")
+
+
+async def _read_up_to(response: httpx.Response, limit: int) -> None:
+    chunks, size = [], 0
+    async for chunk in response.aiter_bytes():
+        chunks.append(chunk)
+        size += len(chunk)
+        if size > limit:
+            break
+    response._content = b"".join(chunks)[:limit]
 
 
 # Windows PowerShell otherwise reads and writes text in an old code page: Hindi and emoji come out as "????"
@@ -234,11 +262,11 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
 
     @_safe
     async def write_file(path: str, content: str) -> str:
-        """Create a file or replace its contents. Asks the user first. Also makes real Office files: for .xlsx give the rows as CSV (formulas like =SUM(B2:B4) work, the first row is the heading); for .docx give Markdown (# headings, - lists, **bold**, | tables |)."""
+        """Create a file or replace its contents. Asks the user first. Also makes real Office files: for .xlsx give the rows as CSV (formulas like =SUM(B2:B4) work, the first row is the heading); for .docx and .pdf give Markdown (# headings, - lists, **bold**, | tables |), in any language."""
         file = resolve_path(path, writing=True)
         kind = file.suffix.lower()
-        if kind in NOT_TEXT:
-            return f"ERROR: text cannot be saved as a {kind} file; it would not open. For Office files use .docx or .xlsx."
+        if kind in NOT_TEXT and kind not in MAKERS:
+            return f"ERROR: text cannot be saved as a {kind} file; it would not open. For documents use .docx, .xlsx or .pdf."
         action = "Replace" if file.exists() else "Create"
         if not await gate.request("write", f"{action} file {file}", _clip(content, 3000)):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
@@ -295,13 +323,24 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
 
     @_safe
     async def fetch_url(url: str, start: int = 0) -> str:
-        """Download a public web page and return its text. Long pages come in parts: give `start` to read on from that character."""
-        target = check_url(url)
-        async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers={"User-Agent": "agentd/0.1"}) as client:
-            response = await client.get(target)
-        check_url(str(response.url))  # a redirect must not lead back to this computer
-        text = response.text
-        if "html" in response.headers.get("content-type", ""):
+        """Download a public web page or PDF and return its text. Long ones come in parts: give `start` to read on from that character."""
+        async with httpx.AsyncClient(timeout=25, headers=_WEB) as client:
+            response = await _public_get(client, url)
+            try:
+                await _read_up_to(response, MAX_FETCHED)
+            finally:
+                await response.aclose()
+        address, kind = str(response.url), response.headers.get("content-type", "").lower()
+        if "pdf" in kind or response.content[:5] == b"%PDF-":
+            with tempfile.TemporaryDirectory() as folder:
+                file = Path(folder) / "page.pdf"
+                file.write_bytes(response.content)
+                text = await asyncio.to_thread(read_document, file)
+        elif kind and not re.search(r"text|json|xml|javascript|html", kind):
+            return f"[{response.status_code}] {address}\nThis is a file ({kind}), not a page. Use download_file to save it."
+        else:
+            text = response.text
+        if "html" in kind:
             text = re.sub(r"(?is)<(script|style|noscript|svg)\b.*?</\1>", " ", text)
             text = html.unescape(re.sub(r"(?s)<[^>]+>", " ", text))
             text = re.sub(r"[ \t\r\f]+", " ", text)
@@ -309,8 +348,68 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         start = max(0, int(start))
         part = text[start:start + MAX_READ]
         left = len(text) - start - len(part)
-        return f"[{response.status_code}] {response.url}\n{part}" + (
+        return f"[{response.status_code}] {address}\n{part}" + (
             f"\n...[cut: {left} more characters; read on with start={start + len(part)}]" if left > 0 else "")
+
+    @_safe
+    async def download_file(url: str, save_as: str = "") -> str:
+        """Save a file from a public web address on this computer. save_as is a file or folder; without it, it goes to the Downloads folder. Asks the user first."""
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30, read=60), headers=_WEB) as client:
+            response = await _public_get(client, url)  # first only what it is, then the question, then the file
+            await response.aclose()
+            if response.status_code >= 400:
+                return f"ERROR: the website answered {response.status_code} for {response.url}; there is no file to save."
+            name = downloads.name_from(str(response.url), response.headers.get("content-disposition", ""))
+            kind = response.headers.get("content-type", "").split(";")[0]
+            if not Path(name).suffix:
+                name += mimetypes.guess_extension(kind) or ""
+            path = resolve_path(save_as, writing=True) if save_as.strip() else downloads.folder() / name
+            path = downloads.free_path(path / name if path.is_dir() else path)
+            size = int(response.headers.get("content-length") or 0)
+            if size > downloads.MAX_DOWNLOAD:
+                return f"ERROR: that file is too large ({downloads.size_text(size)})."
+            if not await gate.request("write", f"Download {path.name} to {path.parent}",
+                                      f"From: {response.url}\nKind: {kind or 'unknown'}, size: {downloads.size_text(size)}" + downloads.warning(path)):
+                return "The user declined this download. Do not try it another way; tell them what you wanted to do."
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part, got = path.with_name(path.name + ".part"), 0
+            response = await _public_get(client, url)
+            try:
+                response.raise_for_status()
+                with part.open("wb") as out:
+                    async for chunk in response.aiter_bytes(1 << 18):
+                        got += len(chunk)
+                        if got > downloads.MAX_DOWNLOAD:
+                            raise DocumentError("that file is too large.")
+                        out.write(chunk)
+                part.replace(path)
+            finally:
+                await response.aclose()
+                part.unlink(missing_ok=True)
+        downloads.mark_from_web(path, str(response.url))
+        page = " It is a web page, not a document: the link may need a sign-in in the browser." if "html" in kind and path.suffix.lower() not in (".html", ".htm") else ""
+        return f"Saved {path} ({downloads.size_text(got)}).{page}"
+
+    @_safe
+    async def combine_pdfs(parts: List[str], save_as: str) -> str:
+        """Join PDF files, or take pages out of them, into one new PDF. Each part is a file, or a file with pages: ["bill.pdf", "report.pdf:1-3,5"]. Asks the user first."""
+        chosen = []
+        for item in parts:
+            found = re.fullmatch(r"(.+\.pdf)(?::([\d,\s-]+))?", item.strip(), re.IGNORECASE)
+            if not found:
+                return f"ERROR: '{item}' is not a PDF file. Give parts like bill.pdf or bill.pdf:1-3."
+            file = resolve_path(found[1])
+            if not file.is_file():
+                return f"ERROR: '{file}' is not a file."
+            chosen.append((file, found[2] or ""))
+        if not chosen:
+            return "ERROR: give at least one PDF file."
+        target = resolve_path(save_as if save_as.lower().endswith(".pdf") else save_as + ".pdf", writing=True)
+        action = "Replace" if target.exists() else "Create"
+        if not await gate.request("write", f"{action} file {target}", "From:\n" + "\n".join(f"{f}" + (f", pages {p.strip()}" if p else "") for f, p in chosen)):
+            return "The user declined this action. Do not try it again; tell them what you wanted to do."
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return f"Saved {target} ({await asyncio.to_thread(combine_pdf, chosen, target)} pages)."
 
     @_safe
     async def open_on_computer(target: str) -> str:
@@ -386,7 +485,7 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
             return f"Nothing you saved contains '{text}'."
         return f"Forgot {removed} note(s) and {talks} earlier conversation(s)."
 
-    functions = [list_files, read_file, search_files, write_file, edit_file, run_command, fetch_url, web_search,
+    functions = [list_files, read_file, search_files, write_file, edit_file, run_command, fetch_url, download_file, combine_pdfs, web_search,
                  open_on_computer, remember, search_memory, forget]
     return [StructuredTool.from_function(coroutine=f, name=f.__name__, description=(f.__doc__ or "").strip()) for f in functions]
 

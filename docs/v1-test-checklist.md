@@ -31,6 +31,9 @@ with the time it happened (the audit log keeps every approval).
 - [ ] "Play a lofi video on YouTube" → waits for or skips the advert, then says it plays.
 - [ ] "Open the Wikipedia pages of three cities in tabs and compare their population"
       → finds the numbers without scrolling for long.
+- [ ] "Make an invoice as a PDF, in Hindi" → bill.pdf opens and the letters are right.
+- [ ] "Join these two PDFs into one" → one file, pages in the right order.
+- [ ] Download a bill or ticket from a website by asking → it asks, then the file is in Downloads.
 - [ ] Internet off, then ask something → says it cannot reach the provider, in plain words.
 
 ## 3. Access levels

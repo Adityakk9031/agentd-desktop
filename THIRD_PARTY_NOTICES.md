@@ -23,7 +23,11 @@ from either project.
 
 ## Documents
 
-agentd/computer/documents.py reads and makes PDF, Word and Excel files with
+agentd/computer/documents.py reads PDF files with
+pypdfium2 (https://github.com/pypdfium2-team/pypdfium2, Apache License 2.0 or BSD
+3-Clause License), which contains PDFium (https://pdfium.googlesource.com/pdfium,
+BSD 3-Clause License and Apache License 2.0), joins PDF files and reads and makes
+Word and Excel files with
 pypdf (https://github.com/py-pdf/pypdf, BSD 3-Clause License),
 openpyxl (https://foss.heptapod.net/openpyxl/openpyxl, MIT License) and
 python-docx (https://github.com/python-openxml/python-docx, MIT License), which uses

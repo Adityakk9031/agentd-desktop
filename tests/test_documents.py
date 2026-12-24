@@ -89,7 +89,7 @@ def test_slides_are_read(home):
 
 @pytest.mark.asyncio
 async def test_text_never_becomes_a_broken_file(home, tools):
-    for name in ("report.pdf", "photo.png", "old.xls"):
+    for name in ("report.pptx", "photo.png", "old.xls"):
         assert "would not open" in await tools["write_file"].ainvoke({"path": name, "content": "hello"})
         assert not (home / name).exists()
     (home / "fake.docx").write_text("hello", encoding="utf-8")

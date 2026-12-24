@@ -1,11 +1,13 @@
-"""PDF, Word, Excel and PowerPoint files as text, and Word and Excel files made from text.
+"""PDF, Word, Excel and PowerPoint files as text, and PDF, Word and Excel files made from text.
 
 Works without Office and without any other program on the computer.
 """
 
 import csv
+import html
 import io
 import re
+import threading
 import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List
@@ -31,20 +33,37 @@ def _checked_zip(path: Path) -> None:
         raise DocumentError(f"'{path.name}' is damaged, protected with a password, or not really a {path.suffix} file.")
 
 
-def _pdf(path: Path) -> str:
-    from pypdf import PdfReader
+_PDF_ENGINE = threading.Lock()  # it can do only one thing at a time
+_LOOSE_SIGN = re.compile("[ \u00a0]+(?=[\u0900-\u0903\u093a-\u094f\u0951-\u0957])")  # a Hindi vowel sign cut off its letter
 
-    reader = PdfReader(str(path))
-    if reader.is_encrypted and not reader.decrypt(""):
-        raise DocumentError(f"'{path.name}' is protected with a password. Ask the user to open it themselves.")
-    total, parts, size = len(reader.pages), [f"[PDF, {len(reader.pages)} pages]"], 0
-    for number, page in enumerate(reader.pages, 1):
-        text = (page.extract_text() or "").strip()
-        size += len(text)
-        parts.append(f"--- page {number} ---\n{text}")
-        if size > MAX_TEXT:
-            parts.append(f"[stopped after page {number} of {total}]")
-            break
+
+def _pdf(path: Path) -> str:
+    """With Chrome's PDF engine: others return Hindi and similar scripts as broken pieces."""
+    import pypdfium2
+
+    with _PDF_ENGINE:
+        try:
+            document = pypdfium2.PdfDocument(path.read_bytes())
+        except pypdfium2.PdfiumError as exc:
+            if "password" in str(exc).lower():
+                raise DocumentError(f"'{path.name}' is protected with a password. Ask the user to open it themselves.")
+            raise
+        try:
+            total = len(document)
+            parts, size = [f"[PDF, {total} pages]"], 0
+            for number in range(total):
+                page = document[number]
+                words = page.get_textpage()
+                text = _LOOSE_SIGN.sub("", words.get_text_bounded().replace("\r\n", "\n")).strip()
+                words.close()
+                page.close()
+                size += len(text)
+                parts.append(f"--- page {number + 1} ---\n{text}")
+                if size > MAX_TEXT:
+                    parts.append(f"[stopped after page {number + 1} of {total}]")
+                    break
+        finally:
+            document.close()
     if not size:
         return f"[PDF, {total} pages] It holds no text, so it is probably a scan. Open it on the screen and look at it with the desktop tools."
     return "\n".join(parts)
@@ -197,7 +216,120 @@ def _make_word(path: Path, content: str) -> None:
     document.save(str(path))
 
 
-MAKERS: Dict[str, Callable[[Path, str], None]] = {".xlsx": _make_excel, ".docx": _make_word}
+_PDF_STYLE = """@page { size: A4; margin: 20mm 18mm; }
+body { font: 11pt/1.5 "Segoe UI", "Nirmala UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif; color: #111; }
+h1 { font-size: 20pt; margin: 0 0 8pt; } h2 { font-size: 15pt; } h3, h4 { font-size: 12pt; } h1, h2, h3, h4 { break-after: avoid; }
+p { margin: 0 0 8pt; } table { border-collapse: collapse; margin: 0 0 10pt; } td, th { border: 1px solid #888; padding: 4pt 8pt; text-align: left; }
+tr { break-inside: avoid; }"""
+
+
+def _html(content: str) -> str:
+    """The same Markdown as for Word, as a page."""
+    text = lambda t: re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", html.escape(t))  # noqa: E731
+    lines, out, index = content.replace("\r\n", "\n").strip("\n").split("\n"), [], 0
+    while index < len(lines):
+        line = lines[index].rstrip()
+        if line.lstrip().startswith("|") and line.endswith("|"):
+            rows = []
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                cells = [c.strip() for c in lines[index].strip().strip("|").split("|")]
+                if not all(re.fullmatch(r":?-+:?", c) for c in cells):
+                    tag = "td" if rows else "th"
+                    rows.append("<tr>" + "".join(f"<{tag}>{text(c)}</{tag}>" for c in cells) + "</tr>")
+                index += 1
+            out.append("<table>" + "".join(rows) + "</table>")
+            continue
+        heading, item = re.match(r"(#{1,4}) (.+)", line), re.match(r"\s*(?:[-*•]|(\d+)[.)]) (.+)", line)
+        if item:
+            tag = "ol" if item[1] else "ul"
+            start = f' start="{item[1]}"' if item[1] else ""
+            items = []
+            while index < len(lines) and (m := re.match(r"\s*(?:[-*•]|(\d+)[.)]) (.+)", lines[index].rstrip())) and bool(m[1]) == bool(item[1]):
+                items.append(f"<li>{text(m[2])}</li>")
+                index += 1
+            out.append(f"<{tag}{start}>{''.join(items)}</{tag}>")
+            continue
+        index += 1
+        if heading:
+            out.append(f"<h{len(heading[1])}>{text(heading[2])}</h{len(heading[1])}>")
+        elif line.strip():
+            paragraph = [text(line)]
+            while index < len(lines) and lines[index].strip() and not re.match(r"#{1,4} |\s*(?:[-*•]|\d+[.)]) |\s*\|", lines[index]):
+                paragraph.append(text(lines[index].rstrip()))  # an address or a signature keeps its lines
+                index += 1
+            out.append(f"<p>{'<br>'.join(paragraph)}</p>")
+    return f'<!doctype html><meta charset="utf-8"><style>{_PDF_STYLE}</style>' + "\n".join(out)
+
+
+def _make_pdf(path: Path, content: str) -> None:
+    """Printed by a browser that is on this computer, unseen: it knows every alphabet. Runs in a thread of its own."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        raise DocumentError("Making a PDF needs one more package: pip install agentd-desktop[browser]")
+
+    with sync_playwright() as playwright:
+        browser = None
+        for channel in ("msedge", "chrome", None):
+            try:
+                browser = playwright.chromium.launch(headless=True, **({"channel": channel} if channel else {}))
+                break
+            except Exception:
+                continue
+        if browser is None:
+            raise DocumentError("Making a PDF needs Edge or Chrome on this computer.")
+        try:
+            page = browser.new_context(java_script_enabled=False, offline=True).new_page()
+            page.set_content(_html(content))
+            path.write_bytes(page.pdf(prefer_css_page_size=True, print_background=True))
+        finally:
+            browser.close()
+
+
+def page_numbers(wanted: str, total: int) -> List[int]:
+    """'1-3, 5' as page positions, counted from 0; all of them when empty."""
+    if not wanted.strip():
+        return list(range(total))
+    out: List[int] = []
+    for part in wanted.split(","):
+        found = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d*)\s*)?", part)
+        if not found:
+            raise DocumentError(f"'{part.strip()}' is not a page range. Use something like 1-3, 5.")
+        first = int(found[1])
+        last = (int(found[2]) if found[2] else total) if "-" in part else first
+        if not 1 <= first <= last <= total:
+            raise DocumentError(f"There is no page range '{part.strip()}': it has {total} pages.")
+        out += range(first - 1, last)
+    return out
+
+
+def combine_pdf(parts: List[tuple], target: Path) -> int:
+    """Join pages of PDF files, each given as (path, pages like '1-3, 5' or ''), into one. Returns how many pages it has."""
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.errors import PyPdfError
+
+    writer = PdfWriter()
+    for path, wanted in parts:
+        try:
+            reader = PdfReader(str(path))
+            if reader.is_encrypted and not reader.decrypt(""):
+                raise DocumentError(f"'{path.name}' is protected with a password. Ask the user to open it themselves.")
+            for number in page_numbers(wanted, len(reader.pages)):
+                writer.add_page(reader.pages[number])
+        except PyPdfError:
+            raise DocumentError(f"'{path.name}' is damaged or not really a PDF file.")
+    draft = target.with_name(f"~agentd-{target.name}")
+    try:
+        writer.write(str(draft))
+        draft.replace(target)
+    except PermissionError:
+        raise DocumentError(f"'{target.name}' could not be saved. It is probably open in another program; close it there first.")
+    finally:
+        draft.unlink(missing_ok=True)
+    return len(writer.pages)
+
+
+MAKERS: Dict[str, Callable[[Path, str], None]] = {".xlsx": _make_excel, ".docx": _make_word, ".pdf": _make_pdf}
 
 
 def make_document(path: Path, content: str) -> None:

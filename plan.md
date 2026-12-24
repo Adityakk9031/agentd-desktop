@@ -1106,3 +1106,10 @@ Settings. What broke, now fixed and covered by tests:
   few tenths of a second more per phrase.
 - **Model failures** (wrong key, no credit, no internet, busy, chat too long) are said in
   plain words; the raw text goes to the log.
+- **PDF files** could be made and joined only where Python happened to be installed. Both
+  are built in now (a PDF is printed by Edge or Chrome, unseen, so every alphabet works),
+  and Hindi in a PDF is read as whole words with Chrome's PDF engine.
+- **Downloads in the browser** were thrown away when it closed. They now go to Downloads
+  after a question; `download_file` saves a link, and a PDF link can be read directly.
+  Names from websites are cleaned, nothing is replaced, and Windows is told that the file
+  came from the internet. Every redirect is checked before it is followed.

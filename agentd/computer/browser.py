@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from langchain_core.tools import StructuredTool
 
+from agentd.computer import downloads
 from agentd.computer.safety import Blocked, check_url
 from agentd.safety.gate import ActionGate
 
@@ -81,6 +82,7 @@ class BrowserSession:
         self._lock = asyncio.Lock()
         self.turn = asyncio.Lock()  # one step at a time: models may ask for several at once
         self.seen: Dict[int, Set[str]] = {}  # per page: elements already shown to the agent
+        self.downloads: List[Any] = []  # started by the page, not yet kept
         self.part: Dict[int, tuple] = {}  # per page: (address, which part of a long page the agent is reading)
 
     async def page(self):
@@ -110,6 +112,8 @@ class BrowserSession:
                     await self._playwright.stop()
                     self._playwright = None
                     raise RuntimeError(f"Could not start a browser: {last_error}")
+                for page in self._context.pages:
+                    self._watch(page)
                 self._context.on("page", self._opened)
                 self._context.on("close", lambda *_: self._forget())
             if self._current is None or self._current.is_closed():
@@ -117,13 +121,18 @@ class BrowserSession:
                 self._current = pages[-1] if pages else await self._context.new_page()
             return self._current
 
+    def _watch(self, page) -> None:
+        page.on("download", lambda item: self.downloads.append(item))
+
     def _opened(self, page) -> None:
+        self._watch(page)
         self._current = page  # a link that opens a new tab takes the agent there, as it does a person
 
     def _forget(self) -> None:
         self._context = self._current = None
         self.seen.clear()
         self.part.clear()
+        self.downloads.clear()
 
     @property
     def open(self) -> bool:
@@ -331,6 +340,26 @@ async def _settle(page) -> None:
     _check_landed(page)
 
 
+async def _keep_downloads(gate: ActionGate) -> str:
+    """Files the page started to download. The browser throws them away when it closes, so save them, if the user agrees."""
+    said = ""
+    while session().downloads:
+        item = session().downloads.pop(0)
+        path = downloads.free_path(downloads.folder() / downloads.safe_name(item.suggested_filename))
+        if not await gate.request("write", f"Download {path.name} to {path.parent}", f"From: {item.url[:300]}" + downloads.warning(path)):
+            await item.cancel()
+            said += f"The user did not want to keep the download {path.name}. Do not try it another way.\n"
+            continue
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.wait_for(item.save_as(path), 900)
+            downloads.mark_from_web(path, item.url)
+            said += f"Downloaded: {path} ({downloads.size_text(path.stat().st_size)})\n"
+        except Exception as exc:
+            said += f"ERROR: the download of {path.name} failed: {str(exc)[:200]}\n"
+    return said + "\n" if said else ""
+
+
 def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
     """Browser tools bound to one run's gate."""
 
@@ -338,7 +367,8 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
         async def wrapper(**kwargs):
             try:
                 async with session().turn:
-                    return await func(**kwargs)
+                    result = await func(**kwargs)
+                    return await _keep_downloads(gate) + result
             except Blocked as exc:
                 return f"BLOCKED: {exc}"
             except Exception as exc:
@@ -368,7 +398,13 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
         """Open a web address in the browser and return what is on the page."""
         target = check_url(url)
         page = await session().page()
-        await page.goto(target, wait_until="domcontentloaded", timeout=45000)
+        try:
+            await page.goto(target, wait_until="domcontentloaded", timeout=45000)
+        except Exception as exc:
+            if "Download is starting" not in str(exc):
+                raise
+            await asyncio.sleep(0.5)
+            return "That address is a file, so no page opened."
         await _settle(page)
         return await _describe(page)
 

@@ -23,7 +23,8 @@ dependencies = [
     "langgraph>=1.0",
     "mcp>=1.26,<2",
     "langchain-mcp-adapters>=0.3",
-    "pypdf>=5",  # reading PDF, Excel and Word files, and making the last two
+    "pypdfium2>=4.30",  # reading PDF files
+    "pypdf>=5",  # joining PDF files; then Excel and Word files
     "openpyxl>=3.1",
     "python-docx>=1.1",
 ]
