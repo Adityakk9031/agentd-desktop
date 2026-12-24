@@ -92,7 +92,7 @@ def _summarise_call(name: str, args: Dict[str, Any]) -> str:
     """One readable line for a tool call, shown live in the app."""
     args = args or {}
     templates = {
-        "list_files": "Looking in {path}", "read_file": "Reading {path}", "write_file": "Writing {path}",
+        "list_files": "Looking in {path}", "read_file": "Reading {path}", "look_at_file": "Looking at {path}", "write_file": "Writing {path}",
         "edit_file": "Editing {path}", "run_command": "Running: {command}", "fetch_url": "Opening {url}",
         "open_on_computer": "Opening {target}", "download_file": "Downloading {url}", "combine_pdfs": "Joining PDF pages into {save_as}", "remember": "Remembering: {note}",
         "browser_open": "Browser: opening {url}", "browser_read": "Browser: reading the page",

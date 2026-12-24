@@ -32,6 +32,7 @@ with the time it happened (the audit log keeps every approval).
 - [ ] "Open the Wikipedia pages of three cities in tabs and compare their population"
       → finds the numbers without scrolling for long.
 - [ ] "Make an invoice as a PDF, in Hindi" → bill.pdf opens and the letters are right.
+- [ ] "Read this receipt photo and add it to my expenses" → right amount, no window opens.
 - [ ] "Join these two PDFs into one" → one file, pages in the right order.
 - [ ] Download a bill or ticket from a website by asking → it asks, then the file is in Downloads.
 - [ ] Internet off, then ask something → says it cannot reach the provider, in plain words.

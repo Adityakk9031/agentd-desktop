@@ -40,7 +40,7 @@ CLEARED = ("[Earlier result removed to save space. What mattered is in your task
 SURFACES = [
     ("browser_", "browser"), ("wait_for_user", "browser"), ("desktop_", "desktop"),
     ("run_command", "command"), ("fetch_url", "web"), ("web_search", "web"),
-    ("list_files", "files"), ("read_file", "files"), ("search_files", "files"), ("write_file", "files"),
+    ("list_files", "files"), ("read_file", "files"), ("look_at_file", "files"), ("search_files", "files"), ("write_file", "files"),
     ("edit_file", "files"), ("open_on_computer", "files"), ("combine_pdfs", "files"), ("download_file", "web"),
     ("remember", "memory"), ("search_memory", "memory"), ("forget", "memory"), ("keep_note", "notes"),
     ("use_skill", "skills"), ("save_skill", "skills"),

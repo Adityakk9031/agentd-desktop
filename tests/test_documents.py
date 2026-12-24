@@ -199,3 +199,35 @@ def test_hindi_is_found_again(home):
     found = recall.search("पुणे की ट्रेन का समय बताओ")["conversations"]
     assert len(found) == 1 and "शुक्रवार" in found[0]["answer"]
     assert recall.search("मौसम कैसा है")["conversations"] == []
+
+
+@pytest.mark.asyncio
+async def test_pictures_and_scans_are_seen_without_opening_a_window(home, tools):
+    import base64
+    import io
+
+    Image = pytest.importorskip("PIL.Image")
+    photo = Image.new("RGB", (3000, 2000), "red")
+    exif = Image.Exif()
+    exif[0x0112] = 6  # the phone was held upright
+    photo.save(home / "photo.jpg", exif=exif)
+    photo.save(home / "scan.pdf")
+    Image.new("RGBA", (50, 50), (0, 0, 0, 0)).save(home / "logo.png")
+
+    async def seen(**what):
+        text, picture = await tools["look_at_file"].ainvoke(what)
+        return text["text"], Image.open(io.BytesIO(base64.b64decode(picture["data"])))
+
+    text, picture = await seen(path="photo.jpg")
+    assert "3000 x 2000" in text and max(picture.size) <= 1568 and picture.height > picture.width
+    text, picture = await seen(path="scan.pdf")
+    assert "page 1 of 1" in text and picture.getpixel((picture.width // 2, picture.height // 2))[0] > 200
+    assert (await seen(path="logo.png"))[1].getpixel((5, 5)) == (255, 255, 255)  # see-through is white, not black
+
+    assert "look_at_file" in await tools["read_file"].ainvoke({"path": "scan.pdf"})
+    assert "look_at_file" in await tools["read_file"].ainvoke({"path": "photo.jpg"})
+    assert "no page 4" in await tools["look_at_file"].ainvoke({"path": "scan.pdf", "page": 4})
+    (home / "fake.png").write_bytes(b"not a picture")
+    assert "not a picture" in await tools["look_at_file"].ainvoke({"path": "fake.png"})
+    (home / ".env").write_text("KEY=1", encoding="utf-8")
+    assert "BLOCKED" in await tools["look_at_file"].ainvoke({"path": ".env"})

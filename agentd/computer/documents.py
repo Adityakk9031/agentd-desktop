@@ -65,8 +65,58 @@ def _pdf(path: Path) -> str:
         finally:
             document.close()
     if not size:
-        return f"[PDF, {total} pages] It holds no text, so it is probably a scan. Open it on the screen and look at it with the desktop tools."
+        return f"[PDF, {total} pages] It holds no text, so it is probably a scan. See its pages with look_at_file."
     return "\n".join(parts)
+
+
+PICTURES = {".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico"}
+LONGEST_SIDE = 1568  # pixels; models shrink anything larger
+
+
+def picture_of(path: Path, page: int = 1) -> tuple:
+    """A photo, or one page of a PDF, as a JPEG a model can look at: (data, what it is)."""
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        raise DocumentError("Looking at pictures needs one more package: pip install agentd-desktop[desktop]")
+
+    if path.suffix.lower() == ".pdf":
+        import pypdfium2
+
+        with _PDF_ENGINE:
+            try:
+                document = pypdfium2.PdfDocument(path.read_bytes())
+            except pypdfium2.PdfiumError as exc:
+                raise DocumentError(f"'{path.name}' is protected with a password. Ask the user to open it themselves."
+                                    if "password" in str(exc).lower() else f"'{path.name}' is damaged or not really a PDF file.")
+            try:
+                total = len(document)
+                if not 1 <= page <= total:
+                    raise DocumentError(f"There is no page {page}: '{path.name}' has {total} pages.")
+                sheet = document[page - 1]
+                picture = sheet.render(scale=min(4, LONGEST_SIDE / max(sheet.get_size()))).to_pil().convert("RGB")
+                sheet.close()
+            finally:
+                document.close()
+        about = f"{path.name}, page {page} of {total}"
+    else:
+        try:
+            with Image.open(path) as opened:
+                if opened.width * opened.height > 200_000_000:
+                    raise DocumentError(f"'{path.name}' is too large to look at.")
+                about = f"{path.name}, {opened.width} x {opened.height} pixels"
+                opened.draft("RGB", (LONGEST_SIDE, LONGEST_SIDE))  # large photos open much faster this way
+                picture = ImageOps.exif_transpose(opened)  # as a phone held it
+                if picture.mode in ("RGBA", "LA", "P", "PA"):  # what is see-through shows white, not black
+                    picture = picture.convert("RGBA")
+                    picture = Image.alpha_composite(Image.new("RGBA", picture.size, "white"), picture)
+                picture = picture.convert("RGB")
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+            raise DocumentError(f"'{path.name}' is not a picture that can be opened (HEIC photos have to be saved as JPG first).")
+    picture.thumbnail((LONGEST_SIDE, LONGEST_SIDE))
+    out = io.BytesIO()
+    picture.save(out, "JPEG", quality=88)
+    return out.getvalue(), about
 
 
 def _word(path: Path) -> str:

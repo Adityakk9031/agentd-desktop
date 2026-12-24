@@ -1113,3 +1113,9 @@ Settings. What broke, now fixed and covered by tests:
   after a question; `download_file` saves a link, and a PDF link can be read directly.
   Names from websites are cleaned, nothing is replaced, and Windows is told that the file
   came from the internet. Every redirect is checked before it is followed.
+- **The Stop button** ended only what was on the screen. The server never heard that the app
+  had hung up (Starlette's `is_disconnected()` says nothing behind `@app.middleware`
+  functions), so the agent worked on unseen. It now listens for the hang-up itself, and
+  `tests/test_stop.py` checks it over a real connection.
+- **Photos and scans** had to be opened in a window and photographed. `look_at_file` shows
+  a picture or a PDF page to the model directly: a scan in 4 s instead of 20, no questions.

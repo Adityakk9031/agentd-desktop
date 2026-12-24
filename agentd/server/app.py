@@ -700,6 +700,13 @@ async def voice_transcribe(request: Request, language: str = ""):
         raise HTTPException(status_code=500, detail="Could not turn that into text. Try again.")
 
 
+async def _hung_up(request: Request) -> None:
+    """Returns once the app has closed the connection. (request.is_disconnected() never says so behind the
+    @app.middleware functions above: it only peeks, and they need longer than a peek to pass the message on.)"""
+    while (await request.receive()).get("type") != "http.disconnect":
+        pass
+
+
 @app.post("/api/submit", response_model=SubmitResponse)
 async def submit_task(request: TaskRequest, http_request: Request):
     """Run a task and answer when it is done. Progress is at /api/runs/{run_id} meanwhile."""
@@ -728,14 +735,18 @@ async def submit_task(request: TaskRequest, http_request: Request):
                 **({"spoken": True} if request.spoken else {})))
         if effort_token is not None:
             reset_effort(effort_token)  # the run's own task keeps its copy
-        while not run.done():
-            await asyncio.wait({run}, timeout=0.5)
-            if not run.done() and await http_request.is_disconnected():
-                gate.cancel_all()
-                run.cancel()
+        gone = asyncio.create_task(_hung_up(http_request))
+        try:
+            await asyncio.wait({run, gone}, return_when=asyncio.FIRST_COMPLETED)
+            if not run.done():
                 logger.warning("Task stopped by the user")
                 raise HTTPException(status_code=499, detail="Stopped")
-        result = run.result()
+            result = run.result()
+        finally:
+            gone.cancel()
+            if not run.done():  # stopped, or the server is closing
+                gate.cancel_all()
+                run.cancel()
 
         return SubmitResponse(**{name: result[name] for name in SubmitResponse.model_fields if result.get(name) is not None})
 
