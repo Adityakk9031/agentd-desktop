@@ -152,9 +152,9 @@ module.exports = `(async () => {
   await attempt("tools", async () => {
     location.hash = "#tools";
     if (!(await waitFor(() => document.querySelector(".tool-group"), 30000))) throw new Error("tools did not load");
-    const groups = document.querySelectorAll(".tool-group").length, rows = document.querySelectorAll(".tool-row").length;
+    const groups = document.querySelectorAll(".tool-group").length, rows = document.querySelectorAll("#tools .tool-row").length;
     $("tool-search").value = "weather"; $("tool-search").dispatchEvent(new Event("input"));
-    return { summary: $("tools-summary").textContent, groups, rows, rowsAfterSearch: document.querySelectorAll(".tool-row").length };
+    return { summary: $("tools-summary").textContent, groups, rows, rowsAfterSearch: document.querySelectorAll("#tools .tool-row").length };
   });
 
   await attempt("approvals", async () => {
