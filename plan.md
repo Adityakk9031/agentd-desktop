@@ -949,3 +949,21 @@ them. Now a bot obeys nobody until its owner links an account:
   who is obeyed. Everyone who used a bot before has to link once.
 - Slack is now answered before the task starts. It used to be answered after,
   and Slack sends an event again when that takes more than a few seconds.
+
+## 20. Refusing other websites (2026-12-24)
+
+`agentd serve` has no API token by default, and it used to answer any website
+open in the user's browser. In a test with Edge, a hostile page could read its
+status and create an automation. The desktop app always used a token and was
+not open to this.
+
+- `agentd/server/origins.py` refuses requests that a browser marks as coming
+  from another page, before anything else runs.
+- Without a token, the address must be localhost or an IP address, so a website
+  cannot point its own name at this computer (DNS rebinding).
+- `ALLOWED_ORIGINS` now lists only your own extra pages. It used to default to
+  everyone; `*` is now ignored unless there is a token.
+- Running `agentd/server/app.py` directly listens on this computer only. It used
+  to listen on the whole network.
+- Still open by choice: `--host 0.0.0.0` without a token lets the local network
+  in, and other programs on this computer can call the server.

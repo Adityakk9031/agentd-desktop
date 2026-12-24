@@ -31,7 +31,7 @@ def server(tmp_path_factory):
     patch = pytest.MonkeyPatch()
     patch.chdir(folder)
     # Empty (not missing) so the project's real .env cannot switch them back on
-    for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "SLACK_APP_TOKEN", "PINECONE_API_KEY", "AGENTD_API_TOKEN"):
+    for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "SLACK_APP_TOKEN", "PINECONE_API_KEY", "AGENTD_API_TOKEN", "ALLOWED_ORIGINS"):
         patch.setenv(name, "")
     patch.setenv("AGENTD_MODEL_DEFAULT", "ollama:test-model")
     sys.modules.pop("agentd.server.app", None)
@@ -67,7 +67,7 @@ def server(tmp_path_factory):
 
     patch.setattr(module.workflow_service, "run_agent", fake_agent)
     patch.setattr(module.workflow_service, "run_team", fake_team_gated)
-    with TestClient(module.app) as client:
+    with TestClient(module.app, base_url="http://127.0.0.1:8000") as client:
         yield client, module, calls
     patch.undo()
     sys.modules.pop("agentd.server.app", None)
@@ -286,3 +286,18 @@ def test_linking_a_chat_account_from_the_app(server, monkeypatch):
     assert client.delete("/api/chat-apps/telegram/people/42").status_code == 200
     assert client.delete("/api/chat-apps/telegram/people/42").status_code == 404
     assert client.get("/api/chat-apps").json()["apps"][0]["people"] == []
+
+
+def test_another_website_cannot_use_the_server(server):
+    client, _, calls = server
+    before = len(calls)
+    evil = {"Origin": "https://evil.example"}
+    asks = {**evil, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+    replies = [client.options("/api/submit", headers=asks), client.get("/api/status", headers=evil),
+               client.post("/api/submit", json={"task": "say hi"}, headers=evil),
+               client.get("/api/status", headers={"Host": "evil.example"})]
+    for reply in replies:
+        assert reply.status_code == 403 and "access-control-allow-origin" not in reply.headers
+    assert len(calls) == before
+    mine = client.get("/api/status", headers={"Origin": "http://127.0.0.1:8000"})
+    assert mine.status_code == 200

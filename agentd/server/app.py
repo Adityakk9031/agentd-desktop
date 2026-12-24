@@ -20,6 +20,7 @@ from agentd.safety.keys import load_keys  # noqa: E402
 
 load_keys()  # API keys saved in the OS keychain (a key in .env or the environment wins)
 
+from agentd.server.origins import allowed_origins, refusal
 from agentd.services.workflow_service import WorkflowService
 from agentd.safety.audit_log import AuditLog
 
@@ -128,27 +129,22 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS: configured via ALLOWED_ORIGINS (comma-separated). "*" disables
-# credentials automatically — the old wildcard+credentials combo was invalid.
-_origins_env = os.getenv("ALLOWED_ORIGINS", "*")
-if _origins_env.strip() == "*":
-    _cors_origins, _cors_credentials = ["*"], False
-else:
-    _cors_origins = [o.strip() for o in _origins_env.split(",") if o.strip()]
-    _cors_credentials = True
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins,
-    allow_credentials=_cors_credentials,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # API token: when AGENTD_API_TOKEN is set (the desktop app always sets a
 # random one), every /api/ request must carry it. Other programs on the same
 # computer then cannot drive the agent.
 API_TOKEN = os.getenv("AGENTD_API_TOKEN", "")
+
+# Other websites are refused (see origins.py). ALLOWED_ORIGINS (comma-separated)
+# lets pages of your own in, for example a custom front end.
+ALLOWED_ORIGINS = allowed_origins(os.getenv("ALLOWED_ORIGINS", ""), bool(API_TOKEN))
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(ALLOWED_ORIGINS),
+    allow_credentials=bool(ALLOWED_ORIGINS) and "*" not in ALLOWED_ORIGINS,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.middleware("http")
@@ -166,6 +162,14 @@ async def require_api_token(request: Request, call_next):
         supplied = request.headers.get("authorization", "")
         if not hmac.compare_digest(supplied, f"Bearer {API_TOKEN}"):
             return JSONResponse({"detail": "Missing or invalid API token"}, status_code=401)
+    return await call_next(request)
+
+
+@app.middleware("http")  # added last, so it runs first
+async def refuse_other_websites(request: Request, call_next):
+    reason = refusal(request.url.path, request.headers, ALLOWED_ORIGINS, bool(API_TOKEN))
+    if reason:
+        return JSONResponse({"detail": reason}, status_code=403)
     return await call_next(request)
 
 
@@ -829,4 +833,4 @@ async def health_check():
 if __name__ == "__main__":
     import uvicorn
     port = int(os.getenv("PORT", 8000))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=port)  # this computer only
