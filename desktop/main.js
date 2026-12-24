@@ -459,6 +459,9 @@ async function wakeCheck() {
     const opened = await until(() => barWindow.isVisible(), 30000);
     const openedMs = Date.now() - started;
     const done = await until(() => page.executeJavaScript('Boolean(document.querySelector("#bar-answer .md, #bar-answer .error"))'), 30000);
+    const answered = Date.now();
+    await until(() => page.executeJavaScript("Voice.on"), 8000);  // a quick command can be done before the microphone has started
+    const micMs = Date.now() - answered;
     const result = await page.executeJavaScript('({ heard: document.getElementById("bar-said").textContent, answer: document.getElementById("bar-answer").textContent, listening: Voice.on, handsFree, talking: Voice.talking })');
     fs.writeFileSync(path.join(app.getPath("temp"), "agentd-wake.png"), (await page.capturePage()).toPNG());
     const resting = !handsFree.stop;  // the wake listener must not run while the bar listens
@@ -466,7 +469,7 @@ async function wakeCheck() {
     await page.executeJavaScript('heard("Go to sleep.")');
     const slept = await until(() => !barWindow.isVisible(), 3000) && !(await page.executeJavaScript("Voice.on || handsFree"));
     await setHandsFree(false);
-    return { ok: opened && done && resting && slept && result.listening && result.handsFree && /^Opened Downloads/.test(result.answer), error: state.error || undefined, openedMs, resting, slept, ...result };
+    return { ok: opened && done && resting && slept && result.listening && result.handsFree && /^Opened Downloads/.test(result.answer), error: state.error || undefined, openedMs, micMs, resting, slept, ...result };
   } catch (error) { return { ok: false, error: String(error && error.message || error) }; }
 }
 
