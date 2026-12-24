@@ -2,8 +2,10 @@
 
 Env vars:
 - TELEGRAM_BOT_TOKEN: from @BotFather
-- TELEGRAM_ALLOWED_CHAT_IDS: comma-separated chat ids allowed to talk to the
-  bot (recommended; when empty, anyone who finds the bot can use it).
+- TELEGRAM_ALLOWED_CHAT_IDS: optional comma-separated chat ids. When set, the
+  bot answers only in those chats.
+
+Either way only people linked in the app are obeyed (see linking.py).
 
 Inbound chat messages become tasks; replies carry the verification badge.
 Below-threshold results arrive as inline-keyboard Approve/Reject cards.
@@ -17,10 +19,17 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from agentd.channels.base import MessagingChannel, format_approval_card
+from agentd.channels.linking import NotLinked, Person
 
 logger = logging.getLogger("agentd.channels.telegram")
 
 API_URL = "https://api.telegram.org/bot{token}/{method}"
+
+
+def _person(user: Dict[str, Any], direct: bool = False) -> Person:
+    name = f"@{user['username']}" if user.get("username") else " ".join(
+        str(user[k]) for k in ("first_name", "last_name") if user.get(k))
+    return Person("telegram", str(user.get("id") or ""), name, direct)
 
 
 class TelegramChannel(MessagingChannel):
@@ -57,7 +66,7 @@ class TelegramChannel(MessagingChannel):
         self._client = httpx.AsyncClient(timeout=40)
         self._running = True
         self._task = asyncio.create_task(self._poll_loop())
-        logger.info("Telegram long-polling started (allowed chats: %s)", self.allowed or "anyone")
+        logger.info("Telegram long-polling started (allowed chats: %s)", self.allowed or "any, linked people only")
 
     async def stop(self) -> None:
         self._running = False
@@ -116,11 +125,15 @@ class TelegramChannel(MessagingChannel):
 
     async def _handle_message(self, message: Dict[str, Any]) -> None:
         chat_id = str(message["chat"]["id"])
+        sender = message.get("from") or {}
+        # Anonymous admins and channel posts all share one account id, so they are nobody in particular
+        if message.get("sender_chat") or sender.get("is_bot") or not sender.get("id"):
+            return
         if self.allowed and int(chat_id) not in self.allowed:
-            await self._send(chat_id, "⛔ You are not authorized to use this bot.")
             return
         assert self.manager is not None
-        reply = await self.manager.handle_text(self, message["text"], chat_id)
+        person = _person(sender, direct=message["chat"].get("type") == "private")
+        reply = await self.manager.handle_text(self, message["text"], chat_id, person)
         if reply:
             await self._send(chat_id, reply)
 
@@ -128,17 +141,20 @@ class TelegramChannel(MessagingChannel):
         decision, _, approval_id = (callback.get("data") or "").partition(":")
         if decision not in ("approve", "reject") or not approval_id:
             return
-        user = (callback.get("from") or {}).get("username") or str((callback.get("from") or {}).get("id", "?"))
-        status = await self.manager.handle_approval_callback(
-            approval_id,
-            "approved" if decision == "approve" else "rejected",
-            resolved_by=f"telegram:{user}",
-        )
-        assert self._client is not None
+        person = _person(callback.get("from") or {})
+        assert self.manager is not None and self._client is not None
+        refused = False
+        try:
+            status = await self.manager.handle_approval_callback(
+                approval_id, "approved" if decision == "approve" else "rejected", person)
+        except NotLinked as exc:
+            status, refused = str(exc), True
         await self._client.post(
             API_URL.format(token=self.token, method="answerCallbackQuery"),
             json={"callback_query_id": callback.get("id"), "text": status[:190]},
         )
+        if refused:
+            return  # the buttons stay for the owner
         message = callback.get("message") or {}
         if message.get("message_id") and message.get("chat"):
             marker = "✅ Approved" if decision == "approve" else "❌ Rejected"
@@ -148,7 +164,7 @@ class TelegramChannel(MessagingChannel):
                     "chat_id": message["chat"]["id"],
                     "message_id": message["message_id"],
                     "reply_markup": {
-                        "inline_keyboard": [[{"text": f"{marker} by @{user}", "callback_data": "done"}]]
+                        "inline_keyboard": [[{"text": f"{marker} by {person.name}", "callback_data": "done"}]]
                     },
                 },
             )

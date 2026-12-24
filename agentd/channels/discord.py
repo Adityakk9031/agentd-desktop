@@ -6,6 +6,8 @@ Env vars:
 - DISCORD_ALLOWED_CHANNEL_IDS: optional comma-separated channel ids. When
   empty, the bot answers in any channel it can see (plus DMs).
 
+Either way only people linked in the app are obeyed (see linking.py).
+
 Inbound messages become tasks; replies carry the verification badge.
 Below-threshold results arrive as Approve/Reject message components.
 """
@@ -18,6 +20,7 @@ from typing import Any, Optional, Set
 import discord
 
 from agentd.channels.base import MessagingChannel, format_approval_card
+from agentd.channels.linking import NotLinked, Person
 
 logger = logging.getLogger("agentd.channels.discord")
 
@@ -31,11 +34,12 @@ class ApprovalView(discord.ui.View):
         self.approval_id = approval_id
 
     async def _resolve(self, interaction: discord.Interaction, decision: str) -> None:
-        note = await self.manager.handle_approval_callback(
-            self.approval_id,
-            decision,
-            resolved_by=f"discord:{interaction.user}",
-        )
+        person = Person("discord", str(interaction.user.id), str(interaction.user))
+        try:
+            note = await self.manager.handle_approval_callback(self.approval_id, decision, person)
+        except NotLinked as exc:  # the buttons stay for the owner
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
         await interaction.response.edit_message(content=note, view=None)
 
     @discord.ui.button(label="Approve", style=discord.ButtonStyle.success, emoji="✅")
@@ -78,7 +82,7 @@ class DiscordChannel(MessagingChannel):
         self._client = discord.Client(intents=intents)
         self._register_events()
         self._task = asyncio.create_task(self._client.start(self.token))
-        logger.info("Discord gateway connecting (allowed channels: %s)", self.allowed or "any")
+        logger.info("Discord gateway connecting (allowed channels: %s)", self.allowed or "any, linked people only")
 
     async def stop(self) -> None:
         if self._client:
@@ -96,15 +100,19 @@ class DiscordChannel(MessagingChannel):
 
         @client.event
         async def on_message(message: discord.Message):  # pragma: no cover - network lifecycle
-            if message.author.bot or not (message.content or "").strip():
-                return
-            is_dm = isinstance(message.channel, discord.DMChannel)
-            if self.allowed and not is_dm and message.channel.id not in self.allowed:
-                return
-            assert self.manager is not None
-            reply = await self.manager.handle_text(self, message.content, str(message.channel.id))
-            if reply:
-                await message.reply(reply[:2000])
+            await self._handle_message(message)
+
+    async def _handle_message(self, message: discord.Message) -> None:
+        if message.author.bot or message.webhook_id or not (message.content or "").strip():
+            return
+        direct = message.guild is None
+        if self.allowed and not direct and message.channel.id not in self.allowed:
+            return
+        assert self.manager is not None
+        person = Person("discord", str(message.author.id), str(message.author), direct)
+        reply = await self.manager.handle_text(self, message.content, str(message.channel.id), person)
+        if reply:
+            await message.reply(reply[:2000])
 
     # ---------------------------------------------------------------- cards
 

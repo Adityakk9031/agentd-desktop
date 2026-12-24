@@ -89,8 +89,12 @@ with the time it happened (the audit log keeps every approval).
       changes something asks first.
 - [ ] Telegram / Discord / Slack (optional): put the bot token in
       `%APPDATA%\agentd\.env` (for example `TELEGRAM_BOT_TOKEN=...`; see plan.md
-      section 10), restart the app, message the bot → the agent answers, and
-      approvals come as buttons in the chat.
+      section 10) and restart the app. Message the bot → it says it is private.
+      Tools → Chat apps → Link my account, send the bot the code → "Linked".
+      Now a task is answered, and approvals come as buttons in the chat.
+- [ ] From another person's account (a friend's phone): the bot does not obey,
+      and pressing Approve in a shared group does nothing.
+- [ ] Unlink your account in the app → the bot stops obeying you.
 
 ## 9. Updates and uninstall
 - [ ] The update check says you are on the latest version (no release is

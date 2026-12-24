@@ -475,6 +475,39 @@ class ConnectionRequest(BaseModel):
     headers: Optional[Dict[str, str]] = None
 
 
+CHAT_APPS = (("telegram", "Telegram", ("TELEGRAM_BOT_TOKEN",)), ("discord", "Discord", ("DISCORD_BOT_TOKEN",)),
+             ("slack", "Slack", ("SLACK_APP_TOKEN", "SLACK_BOT_TOKEN")))
+
+
+@app.get("/api/chat-apps")
+async def list_chat_apps():
+    """The chat bots: which are running, what the others still need, and who is linked to each."""
+    running = channel_manager.channels if channel_manager else {}
+    return {"apps": [{
+        "id": name, "name": label, "running": name in running and running[name].configured,
+        "missing": [variable for variable in variables if not os.getenv(variable)],
+        "people": channel_manager.links.people(name) if channel_manager else [],
+    } for name, label, variables in CHAT_APPS]}
+
+
+@app.post("/api/chat-apps/{name}/code")
+async def new_link_code(name: str):
+    """A one-time code. Whoever sends it to this bot in the next minutes is linked to it."""
+    from agentd.channels.linking import CODE_MINUTES
+
+    if channel_manager is None or name not in channel_manager.channels:
+        raise HTTPException(status_code=404, detail="That bot is not running")
+    return {"code": channel_manager.links.new_code(name), "minutes": CODE_MINUTES}
+
+
+@app.delete("/api/chat-apps/{name}/people/{person_id}")
+async def unlink_person(name: str, person_id: str):
+    """The bot stops obeying this person, and what they started stops."""
+    if channel_manager is None or not channel_manager.unlink(name, person_id):
+        raise HTTPException(status_code=404, detail="Nobody with that id is linked")
+    return {"ok": True}
+
+
 @app.get("/api/connections")
 async def list_connections():
     """Your own MCP servers (environment and header values hidden) and how the last load went."""

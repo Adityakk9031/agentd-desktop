@@ -3,6 +3,7 @@
 import pytest
 
 from agentd.services.approval_queue import ApprovalQueue
+from agentd.channels.linking import Person
 from agentd.channels.base import (
     ChannelManager,
     MessagingChannel,
@@ -10,6 +11,17 @@ from agentd.channels.base import (
     format_score_badge,
     format_task_reply,
 )
+
+
+ME = Person("fake", "1", "me", direct=True)
+
+
+@pytest.fixture(autouse=True)
+def i_am_linked(private_data):
+    from agentd.channels.linking import LinkedPeople
+
+    links = LinkedPeople()
+    assert links.use_code(ME, links.new_code("fake"))
 
 
 def committed_result(final_answer=None):
@@ -147,7 +159,7 @@ async def test_manager_committed_path_replies_with_badge():
         channel = FakeChannel()
         manager.register(channel)
 
-        reply = await manager.handle_text(channel, "check grammar", "chat-1")
+        reply = await manager.handle_text(channel, "check grammar", "chat-1", ME)
 
         assert reply is not None and "Fixed text." in reply
         assert "Checked" in reply
@@ -168,7 +180,7 @@ async def test_manager_review_path_creates_approval_card():
         channel = FakeChannel()
         manager.register(channel)
 
-        reply = await manager.handle_text(channel, "risky task", "chat-9")
+        reply = await manager.handle_text(channel, "risky task", "chat-9", ME)
 
         assert reply is None  # approval card already sent, no double reply
         assert len(channel.approval_cards) == 1
@@ -178,7 +190,7 @@ async def test_manager_review_path_creates_approval_card():
         assert "Approval needed" in format_approval_card(approval)
 
         note = await manager.handle_approval_callback(
-            approval.id, "approved", resolved_by="slack:me"
+            approval.id, "approved", ME
         )
         assert "Approved" in note
         assert approved_tasks == ["risky task"]
@@ -192,7 +204,7 @@ async def test_manager_unknown_approval_callback(tmp_path):
     service = FakeWorkflowService([])
     queue = ApprovalQueue(db_path=str(tmp_path / "approvals.db"))
     manager = ChannelManager(service, queue)
-    note = await manager.handle_approval_callback("nope", "approved")
+    note = await manager.handle_approval_callback("nope", "approved", ME)
     assert "already handled" in note
 
 
@@ -200,7 +212,7 @@ async def test_manager_unknown_approval_callback(tmp_path):
 async def test_manager_ignores_blank_text(tmp_path):
     service = FakeWorkflowService([])
     manager = ChannelManager(service, ApprovalQueue(db_path=str(tmp_path / "approvals.db")))
-    assert await manager.handle_text(FakeChannel(), "   ", "c") is None
+    assert await manager.handle_text(FakeChannel(), "   ", "c", ME) is None
     assert service.calls == []
 
 
@@ -229,13 +241,13 @@ async def test_agent_question_is_answered_from_the_chat(tmp_path, decision, expe
     channel = FakeChannel()
     manager.register(channel)
 
-    run = asyncio.create_task(manager.handle_text(channel, "make a note", "chat-1"))
+    run = asyncio.create_task(manager.handle_text(channel, "make a note", "chat-1", ME))
     while not channel.approval_cards:
         await asyncio.sleep(0.01)
     card = channel.approval_cards[0]
     assert "The agent wants to: Create file notes.txt" in format_approval_card(card) and not run.done()
 
-    note = await manager.handle_approval_callback(card.id, decision, "telegram:me")
+    note = await manager.handle_approval_callback(card.id, decision, ME)
     reply = await run
 
     assert expected in reply and ("Allowed" in note or "Denied" in note)
@@ -252,10 +264,10 @@ async def test_chat_keeps_the_conversation_per_chat(tmp_path):
     manager.register(channel)
 
     for turn in range(2):
-        run = asyncio.create_task(manager.handle_text(channel, "make a note", "chat-1"))
+        run = asyncio.create_task(manager.handle_text(channel, "make a note", "chat-1", ME))
         while len(channel.approval_cards) <= turn:  # wait for this turn's question
             await asyncio.sleep(0.01)
-        await manager.handle_approval_callback(channel.approval_cards[-1].id, "approved")
+        await manager.handle_approval_callback(channel.approval_cards[-1].id, "approved", ME)
         await run
 
     assert service.histories[0] == [] and len(service.histories[1]) == 2

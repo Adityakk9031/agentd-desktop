@@ -931,3 +931,21 @@ starts when you finish a sentence. Ideas left for later: a live voice model
 AI apps over MCP, and a benchmark run (MiniSkydive's Skydive-Arena is offline
 and Apache-2.0). Taking over, instant commands that act on
 other apps, and desktop control are Windows only.
+
+## 19. Linking accounts to the chat bots (2026-12-24)
+
+Before this, a Telegram bot obeyed anyone who found it, a Discord or Slack bot
+anyone who shared a channel with it, and the Approve button worked for all of
+them. Now a bot obeys nobody until its owner links an account:
+
+- Tools > Chat apps > Link my account shows a code (8 characters, one use, 10
+  minutes, kept only in memory). Whoever sends it to the bot is linked.
+- The check is in `ChannelManager`, for messages and for button presses, so no
+  channel can skip it. People are known by the service's account id, never by
+  name. Webhooks, bots, channel posts and anonymous admins cannot be linked.
+- Strangers are told once, in private only, that the bot is private.
+- Unlinking also stops what that person started.
+- `*_ALLOWED_*` settings still narrow where a bot answers; they no longer decide
+  who is obeyed. Everyone who used a bot before has to link once.
+- Slack is now answered before the task starts. It used to be answered after,
+  and Slack sends an event again when that takes more than a few seconds.

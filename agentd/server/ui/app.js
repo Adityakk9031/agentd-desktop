@@ -758,6 +758,52 @@ async function loadConnections() {
   } catch (error) { list.replaceChildren(el("p", { class: "note fail" }, error.message)); }
 }
 
+const linkCodes = {};  // chat app -> { code, until, people }: the codes on show
+let chatAppsTimer = null;
+
+async function loadChatApps() {
+  clearTimeout(chatAppsTimer);
+  const list = $("chat-apps");
+  try {
+    const { apps } = await api("/api/chat-apps");
+    for (const app of apps) {  // a code goes away once it is used or too old
+      const shown = linkCodes[app.id];
+      if (shown && (Date.now() > shown.until || app.people.map((p) => p.linked_at).join() !== shown.people)) delete linkCodes[app.id];
+    }
+    list.replaceChildren(...apps.flatMap(chatAppRows));
+    if (Object.keys(linkCodes).length && $("view-tools").classList.contains("active")) chatAppsTimer = setTimeout(loadChatApps, 2000);
+  } catch (error) { list.replaceChildren(el("p", { class: "note fail" }, error.message)); }
+}
+
+function chatAppRows(app) {
+  const shown = linkCodes[app.id];
+  let text = app.people.length ? "On. Only the people below can use it." : "On, but it obeys nobody yet. Link your account to use it.";
+  if (app.missing.length) text = `Not set up. Add ${app.missing.join(" and ")} to agentd's .env file, then restart agentd.`;
+  else if (!app.running) text = "Could not start. Check the bot token, then restart agentd.";
+  else if (shown) text = `Send this code to your ${app.name} bot within ${shown.minutes} minutes. It works once, so do not share it.`;
+  const link = async () => {
+    try {
+      const { code, minutes } = await api(`/api/chat-apps/${app.id}/code`, { method: "POST" });
+      linkCodes[app.id] = { code, minutes, until: Date.now() + minutes * 60000, people: app.people.map((p) => p.linked_at).join() };
+      loadChatApps();
+    } catch (error) { $("chat-apps").append(el("p", { class: "note fail" }, error.message)); }
+  };
+  return [
+    el("div", { class: "tool-row" },
+      el("div", { class: "label" }, app.name),
+      el("div", { class: "desc" }, text),
+      shown ? el("div", { class: "link-code" }, shown.code)
+        : app.running && el("button", { class: "btn small secondary", type: "button", onclick: link }, app.people.length ? "Link another account" : "Link my account")),
+    ...app.people.map((person) => el("div", { class: "tool-row person" },
+      el("div", { class: "label" }, person.name || person.id, el("code", {}, person.id)),
+      el("div", { class: "desc" }, `Linked ${when(person.linked_at)}`),
+      deleteButton(async () => {
+        try { await api(`/api/chat-apps/${app.id}/people/${encodeURIComponent(person.id)}`, { method: "DELETE" }); } catch { /* already gone */ }
+        loadChatApps();
+      }, "Unlink"))),
+  ];
+}
+
 $("conn-transport").addEventListener("change", () => {
   const local = $("conn-transport").value === "stdio";
   $("conn-command-field").hidden = !local;
@@ -786,6 +832,7 @@ $("connection-form").addEventListener("submit", async (event) => {
 
 async function loadTools() {
   loadConnections();
+  loadChatApps();
   const list = $("tools");
   if (!allTools.length) list.replaceChildren(el("p", { class: "empty-note" }, "Loading tools…"));
   try {
@@ -805,14 +852,14 @@ function when(iso) {
   return sameDay ? `today at ${time}` : `${date.toLocaleDateString([], { day: "numeric", month: "short" })} at ${time}`;
 }
 
-function deleteButton(onConfirm) {
+function deleteButton(onConfirm, label = "Delete") {
   // Two clicks instead of a pop-up: the first arms it, the second deletes
-  const button = el("button", { class: "btn small secondary danger", type: "button" }, "Delete");
+  const button = el("button", { class: "btn small secondary danger", type: "button" }, label);
   let armed = null;
   button.addEventListener("click", () => {
     if (armed) { clearTimeout(armed); button.disabled = true; onConfirm(); return; }
-    button.textContent = "Click again to delete";
-    armed = setTimeout(() => { armed = null; button.textContent = "Delete"; }, 4000);
+    button.textContent = `Click again to ${label.toLowerCase()}`;
+    armed = setTimeout(() => { armed = null; button.textContent = label; }, 4000);
   });
   return button;
 }

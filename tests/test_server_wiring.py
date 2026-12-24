@@ -264,3 +264,25 @@ def test_saying_something_to_a_finished_or_unknown_task_is_refused(server):
     client.post("/api/submit", json={"task": "say hi", "run_id": "done-run"})
     for run_id in ("done-run", "nobody"):  # the app then sends it as a new task
         assert client.post(f"/api/runs/{run_id}/say", json={"text": "and one more thing"}).status_code == 409
+
+
+def test_linking_a_chat_account_from_the_app(server, monkeypatch):
+    from agentd.channels.linking import Person
+
+    client, module, _ = server
+    apps = {a["id"]: a for a in client.get("/api/chat-apps").json()["apps"]}
+    assert apps["slack"]["missing"][0] == "SLACK_APP_TOKEN" and not any(a["running"] for a in apps.values())
+    assert client.post("/api/chat-apps/telegram/code").status_code == 404  # that bot is not running
+
+    class Running:
+        configured = True
+
+    monkeypatch.setitem(module.channel_manager.channels, "telegram", Running())
+    reply = client.post("/api/chat-apps/telegram/code").json()
+    assert reply["minutes"] == 10
+    assert module.channel_manager.links.use_code(Person("telegram", "42", "@me"), reply["code"])
+    telegram = client.get("/api/chat-apps").json()["apps"][0]
+    assert telegram["running"] and [p["id"] for p in telegram["people"]] == ["42"] and "code" not in telegram
+    assert client.delete("/api/chat-apps/telegram/people/42").status_code == 200
+    assert client.delete("/api/chat-apps/telegram/people/42").status_code == 404
+    assert client.get("/api/chat-apps").json()["apps"][0]["people"] == []
