@@ -169,6 +169,30 @@ async def test_forgetting_also_covers_earlier_conversations(home, tools):
     assert (await tools["forget"].ainvoke({"text": "Meera"})).startswith("Nothing you saved")
 
 
+@pytest.mark.asyncio
+async def test_forgetting_several_things_at_once(home, tools):
+    import asyncio
+
+    names = ["Meera", "Pune", "Rohan", "Delhi", "Asha", "Mumbai"]
+    for name in names:
+        await tools["remember"].ainvoke({"note": f"The user knows {name}."})
+        recall.save_conversation(f"Tell me about {name} please", f"{name} is known to you.")
+    recall.save_conversation("Plan a dinner for Saturday", "Booked Green Leaf for 8pm.")
+    said = await asyncio.gather(*(tools["forget"].ainvoke({"text": name}) for name in names))
+    assert said == ["Forgot 1 note(s) and 1 earlier conversation(s)."] * len(names)
+    assert len(recall.conversations_file().read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_the_request_to_forget_is_not_kept(home):
+    from agentd.services.workflow_service import _keep
+
+    done = {"model": "x", "final_answer": "Done.", "journal": "Forgetting notes about Meera", "actions": [{"tool": "forget", "ok": True}]}
+    _keep("Forget that my sister is Meera", done)
+    assert not recall.conversations_file().exists()
+    _keep("What is the capital of Kerala?", {**done, "journal": "", "actions": []})
+    assert "Kerala" in recall.conversations_file().read_text(encoding="utf-8")
+
+
 def test_hindi_is_found_again(home):
     recall.save_conversation("मेरी ट्रेन कब है?", "आपकी पुणे वाली ट्रेन शुक्रवार को सुबह 6 बजे है।")
     recall.save_conversation("Fix the printer", "Reinstalled the driver.")

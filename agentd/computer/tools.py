@@ -281,14 +281,17 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
     @_safe
     async def remember(note: str) -> str:
         """Save a short fact about the user or their preferences so future conversations know it."""
+        from agentd.runtime.recall import WRITING
+
         path = memory_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         clean = scrub_secrets(" ".join(note.split())[:500])
-        known = path.read_text(encoding="utf-8").lower() if path.is_file() else ""
-        if f": {clean.lower()}\n" in known:  # the same note again: keep memory tidy
-            return "Already remembered."
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(f"- {datetime.now():%Y-%m-%d}: {clean}\n")
+        with WRITING:
+            known = path.read_text(encoding="utf-8").lower() if path.is_file() else ""
+            if f": {clean.lower()}\n" in known:  # the same note again: keep memory tidy
+                return "Already remembered."
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(f"- {datetime.now():%Y-%m-%d}: {clean}\n")
         return "Remembered." + (" Secret-looking parts were left out; passwords belong in Logins." if "«redacted»" in clean else "")
 
     @_safe
@@ -316,17 +319,18 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
     @_safe
     async def forget(text: str) -> str:
         """Delete what you saved that contains this text: your notes, and earlier conversations that mention it. Use it when the user asks you to forget something or a note is wrong. Give the name or word itself (for example the person's name), and call it again for each other word that would still give it away."""
-        from agentd.runtime.recall import forget_conversations
+        from agentd.runtime.recall import WRITING, forget_conversations
 
         needle = (text or "").strip().lower()
         path = memory_file()
         if len(needle) < 2:
             return "Nothing was forgotten: give a few words from the note."
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() else []
-        kept = [line for line in lines if not (line.startswith("- ") and needle in line.lower())]
-        removed = len(lines) - len(kept)
-        if removed:
-            path.write_text("".join(kept), encoding="utf-8")
+        with WRITING:
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() else []
+            kept = [line for line in lines if not (line.startswith("- ") and needle in line.lower())]
+            removed = len(lines) - len(kept)
+            if removed:
+                path.write_text("".join(kept), encoding="utf-8")
         talks = await asyncio.to_thread(forget_conversations, needle)
         if not removed and not talks:
             return f"Nothing you saved contains '{text}'."

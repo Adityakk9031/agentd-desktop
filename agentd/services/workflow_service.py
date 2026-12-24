@@ -43,6 +43,8 @@ def _keep(task: str, result: Dict[str, Any]) -> None:
     """Save a finished task and its answer so later tasks can recall it."""
     if "model" in result and not result["model"]:  # the agent failed before any model answered
         return
+    if any(action.get("tool") == "forget" and action.get("ok") for action in result.get("actions") or []):
+        return  # keeping "forget that my sister is Meera" would keep exactly that
     try:
         from agentd.runtime.recall import save_conversation
 

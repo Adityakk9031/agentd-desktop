@@ -97,7 +97,7 @@ def _summarise_call(name: str, args: Dict[str, Any]) -> str:
         "browser_open": "Browser: opening {url}", "browser_read": "Browser: reading the page",
         "browser_click": "Browser: clicking {ref}", "browser_type": "Browser: typing into {ref}",
         "browser_select": "Browser: choosing {option}", "browser_press": "Browser: pressing {key}",
-        "browser_scroll": "Browser: scrolling {direction}", "browser_back": "Browser: going back",
+        "browser_scroll": "Browser: scrolling the page", "browser_back": "Browser: going back",
         "browser_close": "Browser: closing the window", "desktop_close": "Desktop: closing {window_title}",
         "web_search": "Searching the web for {query}", "use_skill": "Using the {name} skill",
         "desktop_read": "Desktop: looking at the window", "desktop_click": "Desktop: clicking {ref}",

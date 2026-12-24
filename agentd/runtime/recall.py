@@ -18,11 +18,13 @@ import json
 import math
 import os
 import re
+import threading
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
+WRITING = threading.RLock()   # notes and conversations: one change at a time, since the agent may call several tools at once
 MAX_CONVERSATIONS = 2000      # older ones are dropped
 MIN_QUERY = 8                 # shorter messages ("thanks", "yes") recall nothing
 RECALL_NOTES = 4
@@ -64,15 +66,21 @@ def save_conversation(task: str, answer: str, steps: str = "") -> None:
              "answer": scrub_secrets(answer[:3000])}
     if steps:
         entry["steps"] = scrub_secrets(steps[:1500])
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    if path.stat().st_size > 3_000_000:  # keep the file small: drop the oldest
-        lines = path.read_text(encoding="utf-8").splitlines()[-MAX_CONVERSATIONS:]
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with WRITING:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        if path.stat().st_size > 3_000_000:  # keep the file small: drop the oldest
+            lines = path.read_text(encoding="utf-8").splitlines()[-MAX_CONVERSATIONS:]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def forget_conversations(needle: str) -> int:
     """Delete the kept conversations that mention this. Returns how many."""
+    with WRITING:
+        return _forget_conversations(needle)
+
+
+def _forget_conversations(needle: str) -> int:
     path = conversations_file()
     if not path.is_file():
         return 0

@@ -199,3 +199,17 @@ async def test_later_pages_and_frames_work_like_the_first(page, tmp_path, monkey
         clicked = await use["browser_click"].ainvoke({"ref": ref_of(listing, f"Go {name}")})
         assert "ERROR" not in clicked and await page.title() == f"pressed {name}"
         assert "Pressed inside" in await use["browser_click"].ainvoke({"ref": ref_of(clicked, "Inside")})
+
+
+@pytest.mark.asyncio
+async def test_a_button_parked_outside_the_page_is_not_waited_for(page):
+    import time
+
+    await page.set_content("<button style='position:absolute;left:-9999px'>Add to cart, shift, alt, K</button>"
+                           "<div style='height:3000px'></div><button onclick=\"this.textContent='In the cart'\">Add to cart</button>")
+    use = tools(ActionGate(mode="auto"))
+    listing = await use["browser_read"].ainvoke({})
+    started = time.monotonic()
+    assert "outside the visible page" in await use["browser_click"].ainvoke({"ref": ref_of(listing, "shift, alt, K")})
+    assert time.monotonic() - started < 5
+    assert "In the cart" in await use["browser_click"].ainvoke({"ref": ref_of(listing, '"Add to cart"')})  # far down is fine

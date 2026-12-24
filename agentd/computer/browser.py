@@ -53,6 +53,10 @@ _IS_SECRET_JS = """el => el.type === 'password' ||
   /pass|pwd|otp|one.?time|cvv|cvc|card|pin\\b|security.?code|upi/i.test(
     [el.name, el.id, el.autocomplete, el.placeholder, el.getAttribute('aria-label')].filter(Boolean).join(' '))"""
 
+# Parked outside the page, where nobody can see it: keyboard shortcuts and tricks (Amazon has such an "Add to cart")
+_OFF_PAGE_JS = """el => { const r = el.getBoundingClientRect();
+  return r.width > 0 && (r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0); }"""
+
 # The longest sound or video on the page: [paused, seconds, length, muted]
 _MEDIA_JS = """() => { const all = [...document.querySelectorAll('video, audio')].filter(m => m.readyState > 0 && m.duration > 3)
   .sort((a, b) => (a.paused - b.paused) || (b.duration - a.duration));
@@ -335,6 +339,9 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
                                       (warning + "\n\n" if warning else "") + "This button may place an order or take a payment.",
                                       force=True):
                 return "The user did not approve this purchase. Do not click it. Tell them it is ready for them to finish."
+        if await element.evaluate(_OFF_PAGE_JS):
+            raise ValueError(f'this "{label}" is parked outside the visible page, so a person could not click it. '
+                             "Use another element with that name from the list, further down the page.")
         await element.click(timeout=15000)
         await _settle(page)
         return f'Clicked "{label}".\n\n' + await _describe(page)
