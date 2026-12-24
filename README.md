@@ -1,10 +1,10 @@
 # agentd
 
-**An open-source AI agent for your own computer.** Bring your own model and key. Give it a task in plain words, and it works on your files, runs commands, uses the web and a real browser, works inside your desktop apps, and connects to your other tools. It asks before it changes anything.
+**An open-source AI agent for your own computer.** Bring your own model and key. Tell it what to do, by typing or by talking, and it works on your files, runs commands, uses the web and a real browser, works inside your desktop apps, and connects to your other tools. It asks before it changes anything.
 
 A desktop app for Windows, and a command line and local API wherever Python runs. No account, no login, no subscription to us: you pay only your AI provider, and everything stays on your computer.
 
-> **Version 1.0.0.** Windows is fully supported, including control of desktop apps. On macOS and Linux everything except desktop-app control works from source; there is no installer for them yet.
+> **Version 1.0.0.** Windows is fully supported. macOS and Linux run from source, without control of desktop apps and the features built on it; there is no installer for them yet.
 
 ---
 
@@ -14,6 +14,10 @@ A desktop app for Windows, and a command line and local API wherever Python runs
 | --- | --- |
 | **Work on your computer** | List, read, search, create and edit files; run commands; open files and apps. |
 | **Use any desktop app** | Notepad, Excel, Paint, Settings, any Windows program. It reads the window as a list of buttons and boxes and clicks and types like a person. For apps with nothing to read (canvases, games, remote desktops) it works from screenshots with a position grid, and can zoom in before small clicks. An orange frame shows which window it is using. |
+| **Talk to it from any app** | Press **Ctrl + Shift + Space** and a small bar opens over whatever you are doing. Speak or type. Your speech is turned into text on your own computer, and answers can be read aloud. |
+| **Change your mind mid-task** | Say or type "no, call it plan.txt" while it works. It drops the step it was on and carries on from what you said. (An agent team can only be stopped.) |
+| **Take the computer back** | Use your mouse or keyboard and it waits until you are done. Press **Esc** twice and it stops. |
+| **Do simple things at once** | "Open Notepad", "scroll down", "volume up", "next tab": done on the spot, without using the AI, so they cost nothing. |
 | **Use the web** | Search the web, read pages, and drive a real browser window you can watch: click, fill in forms, pick sizes, add to a basket. It warns you about look-alike sites such as `amaz0n.com`. |
 | **Ask before acting** | Three levels, changeable mid-task: **Ask before acting** (a card with Allow once / Allow for this task / Deny), **Approve routine actions** (a second AI check approves everyday actions and asks you about the rest), and **Full access**. |
 | **Never pay or type secrets on its own** | Buttons that pay or place an order always ask, at every level. It never types passwords, card numbers or one-time codes; it hands those to you. |
@@ -24,7 +28,20 @@ A desktop app for Windows, and a command line and local API wherever Python runs
 | **Learn your tasks** | **Skills** are instruction files (`SKILL.md`) the agent loads when a task fits. After a task with several steps, press **Save as skill** and it writes one from what it really did. Included: online shopping, web research, desktop apps. |
 | **Keep its place in long tasks** | Every step is kept in a task journal (files, browser, desktop, services, and what each touched), so follow-ups know what was done. In long tasks old results are cleared to save space, and facts it needs are kept as task notes. |
 | **Connect your tools** | Add any [MCP](https://modelcontextprotocol.io) server (a program or a web address) on the **Tools** page. Built in: GitHub, weather, news, Discord and Slack reading. |
-| **Answer from your chats** | Message it from **Telegram, Discord or Slack**. Its questions arrive as Approve / Reject buttons. |
+| **Answer from your chats** | Message it from **Telegram, Discord or Slack**. Its questions arrive as Approve / Reject buttons. A bot obeys only the accounts you link to it. |
+
+## Talking to it
+
+Open **Voice** in the menu and choose a speech model. It is downloaded once and then runs on your computer; the sound is never saved or sent anywhere, only the text goes to the AI you chose.
+
+| Speech model | Download | Good for |
+| --- | --- | --- |
+| Quick | 78 MB | Short commands in clear English; about 3 seconds a phrase on a 2-core laptop |
+| Better with accents and Hindi | 250 MB | Accents and other languages; several times slower |
+
+In the desktop app, **Ctrl + Shift + Space** opens the bar over any app. If another program already uses those keys, set the Windows environment variable `AGENTD_SHORTCUT`, for example to `Control+Alt+Space`. The bar does not appear in screenshots or screen sharing.
+
+agentd starts when you finish a sentence, and it works from the window's controls and still pictures, not live video.
 
 ## Models
 
@@ -44,9 +61,9 @@ If a model fails (out of credit, bad key, provider down), the next one in your l
 
 ### Windows app (no Python needed)
 
-Download `agentd Setup 1.0.0.exe` from [Releases](https://github.com/Adityakk9031/agentd-desktop/releases) and run it. The app is not code-signed yet, so Windows SmartScreen warns the first time: choose **More info**, then **Run anyway**. By default it installs for your user only, without administrator rights.
+No release is published yet, so for now build the installer yourself (below). Once there is one, download `agentd Setup 1.0.0.exe` from [Releases](https://github.com/Adityakk9031/agentd-desktop/releases) and run it. The app is not code-signed yet, so Windows SmartScreen warns the first time: choose **More info**, then **Run anyway**. By default it installs for your user only, without administrator rights.
 
-Or build the installer yourself (Python 3.11+ and Node.js 20+):
+To build the installer (Python 3.11+ and Node.js 20+):
 
 ```bash
 python desktop/build_runtime.py
@@ -71,7 +88,7 @@ cd agentd-desktop
 ```
 
 ```bash
-pip install -e ".[models,browser,desktop,channels]"
+pip install -e ".[models,browser,desktop,channels,voice]"
 ```
 
 The browser features use Playwright. If you have Edge or Chrome installed, agentd uses it. Otherwise install Playwright's own browser:
@@ -94,7 +111,7 @@ npm install
 npm start
 ```
 
-The app starts the agent in the background on your computer, on a random local port with a random access token, and stops it when you close the window.
+The app starts the agent in the background on your computer, on a random local port with a random access token. Closing the window keeps agentd in the system tray, so the shortcut and your automations go on working. To stop it, choose **Quit agentd** in the tray menu; the installed app can also **Start when I sign in** from there.
 
 ### Command line
 
@@ -114,6 +131,14 @@ Add `--yes` to let it act without asking. Paying and handing steps to you still 
 
 Other commands: `init` (write a starter `agentd.yaml`), `serve` (run the local API and the screens at `http://127.0.0.1:8000/app/`), `mcp` (run the built-in tools as an MCP server), `version`.
 
+## Telegram, Discord and Slack
+
+1. Create a bot with the service, and put its token in `.env` (the names are in [`.env.example`](.env.example)). Restart agentd.
+2. Open **Tools**, then **Chat apps**, and click **Link my account**.
+3. Send the code it shows to your bot. The bot answers "Linked".
+
+A code works once and for 10 minutes. Until an account is linked the bot obeys nobody, and it never obeys anyone else: strangers cannot give it tasks or press Approve. **Unlink** also stops what that account started. In a group, everyone can read the answers.
+
 ## Settings
 
 Enter keys in the app, or put them in a `.env` file in the folder you run agentd from (see [`.env.example`](.env.example)); a key in `.env` wins over the keychain. The installed app keeps its files in `%APPDATA%\agentd`. Useful settings:
@@ -125,11 +150,14 @@ Enter keys in the app, or put them in a `.env` file in the folder you run agentd
 | `AGENTD_EFFORT` | Default effort: `low`, `medium` or `high` |
 | `AGENTD_WORKSPACE` | Where relative paths start (default: your home folder) |
 | `PERMISSION_ALLOW` / `PERMISSION_ASK` / `PERMISSION_DENY` | Tool rules, as name patterns like `github_*` |
-| `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `SLACK_APP_TOKEN` | Turn on chat channels |
+| `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `SLACK_APP_TOKEN` with `SLACK_BOT_TOKEN` | Turn on the chat bots; then link your account in the app |
 | `AGENTD_KEYCHAIN=0` | Keep API keys in `.env` instead of the keychain |
 | `AGENTD_AUTO_RECALL=0` | Do not look up notes and past conversations before each task |
 | `AGENTD_DESKTOP_SCREENSHOTS=0` | No screenshots of desktop apps (for models that cannot read images) |
 | `AGENTD_CONTROL_FRAME=0` | No orange frame around the window the agent uses |
+| `AGENTD_TAKEOVER=0` | Do not wait when you use the mouse or keyboard, and no Esc-twice stop |
+| `AGENTD_INSTANT=0` | Send even "open Notepad" to the AI |
+| `ALLOWED_ORIGINS` | Web pages of your own that may use agentd, comma-separated (default: none) |
 
 For per-role models (planner, worker, verifier) use `agentd.yaml`; run `python -m agentd init` for a commented example.
 
@@ -137,7 +165,9 @@ For per-role models (planner, worker, verifier) use `agentd.yaml`; run `python -
 
 The rules below are enforced in code, outside the model, so the AI cannot forget or talk its way past them.
 
-- **Local only.** The server listens on `127.0.0.1`. The desktop app adds a random token so other programs on your computer cannot drive it.
+- **Local only.** The server listens on `127.0.0.1`. The desktop app adds a random token so other programs on your computer cannot drive it. `agentd serve` has no token unless you set `AGENTD_API_TOKEN`, so programs on your computer can call it.
+- **No other websites.** Requests from other web pages open in your browser are refused, including pages that pretend to be on your computer.
+- **Only linked people** can use the Telegram, Discord and Slack bots.
 - **Ask before changing anything** (unless you choose Full access): files, commands, opening things, desktop clicks and typing, signing in, and tools that write.
 - **Approve routine actions** only lets the second AI check approve actions that stay on your computer (files, commands, opening things, desktop apps), and only when it clearly says yes. Anything else, or any error, still asks you. Sign-ins, connected services, payments and hand-overs always ask.
 - **Always ask** for anything that pays, orders or subscribes, for that one click only.
@@ -147,7 +177,7 @@ The rules below are enforced in code, outside the model, so the AI cannot forget
   - destructive commands (formatting drives, deleting your home folder, changing user accounts or security settings)
   - pages on your computer or local network
   - agentd's own window, password managers and Windows security tools
-  - typing into password boxes, in the browser or in desktop apps
+  - typing into password boxes, in the browser or in desktop apps (they are also blacked out in the pictures the AI sees)
 - **Nothing it reads can give it orders.** Web pages, files, messages and its own recalled notes are treated as information.
 - **Unattended automations** may read and look things up. Anything that would change your computer is declined and reported, unless you let that automation make routine changes (checked by the second AI). Full access is never offered to an automation.
 - **Audit log** of every approval and what it did, in `data/audit.db`.
@@ -164,8 +194,10 @@ Everything stays in the `data/` folder where agentd runs (`%APPDATA%\agentd\data
 - saved website logins (encrypted; the key is in your system keychain)
 - the browser profile
 - your MCP connections
+- the chat accounts you linked
+- the speech model, if you turned voice on
 
-API keys are in your system keychain. What you ask goes straight from your computer to the AI provider you chose. Web searches go to DuckDuckGo.
+API keys are in your system keychain. What you ask goes straight from your computer to the AI provider you chose. Web searches go to DuckDuckGo. The speech model is downloaded from Hugging Face.
 
 ## Updates
 
@@ -176,7 +208,7 @@ To publish a release: set the same version in `agentd/__init__.py` and `desktop/
 ## Development
 
 ```bash
-pip install -e ".[dev,models,browser,desktop,channels]"
+pip install -e ".[dev,models,browser,desktop,channels,voice]"
 ```
 
 ```bash
@@ -187,20 +219,21 @@ python -m pytest
 cd desktop && npm run e2e
 ```
 
-`npm run e2e` drives the real app with your configured model: chat, an approval card, a follow-up, stopping a task, an agent team, recents, an automation and the Tools page. `npm run smoke` checks the app starts and its screens work, without a model. [`docs/v1-test-checklist.md`](docs/v1-test-checklist.md) lists what to try by hand.
+`npm run e2e` drives the real app with your configured model: chat, an approval card, a change of mind, a follow-up, stopping a task, an agent team, recents, an automation, the Tools page, the floating bar and the tray. `npm run smoke` checks the app starts and its screens work, without a model. [`docs/v1-test-checklist.md`](docs/v1-test-checklist.md) lists what to try by hand.
 
 Layout:
 
 ```
 agentd/
-  runtime/    the agent loop, agent teams, skills, recall, task journal
-  computer/   file, command, web, browser and desktop-app tools, hard safety rules
+  runtime/    the agent loop, agent teams, skills, recall, task journal, corrections
+  computer/   file, command, web, browser and desktop-app tools, instant commands, hard safety rules
   safety/     approval gate and reviewer, permissions, keys, login vault, look-alike sites, audit log
   models/     model choice, providers, fallbacks, effort
   tools/      built-in MCP server and tools, your MCP connections
-  channels/   Telegram, Discord, Slack
+  channels/   Telegram, Discord, Slack, and who is linked to them
   services/   automations, task runner, approval queue
   server/     local API and the app's screens (ui/)
+  voice.py    speech to text on this computer
   skills/     bundled SKILL.md files
 desktop/      Electron app and installer build
 docs/         test checklist
@@ -211,16 +244,18 @@ See [`plan.md`](plan.md) for what is done and where the project is going.
 
 ## Credits
 
-The design borrows ideas from other open-source projects; no code was copied:
+The design borrows ideas from other open-source projects. The code is our own, except that the part that notices your mouse and keyboard follows Freefall's:
 
 - [OpenClaw](https://github.com/openclaw/openclaw) (MIT): the browser snapshot view, skills, MCP connections and the loop guard.
 - [Operator-Use](https://github.com/CursorTouch/Operator-Use) and [UFO](https://github.com/microsoft/UFO) (MIT): desktop windows as lists of controls.
 - [UI-TARS](https://github.com/bytedance/UI-TARS-desktop) and [Agent-S](https://github.com/simular-ai/Agent-S) (Apache-2.0): acting on screenshot positions.
 - [Windows-MCP](https://github.com/CursorTouch/Windows-MCP) (MIT): the control frame.
 - [OpenMausBot](https://github.com/milind-soni/OpenMausBot) (Apache-2.0) and [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT): the reviewer approvals, recall and learned skills.
+- [Freefall](https://github.com/walidboulanouar/freefall) and [Opensky](https://github.com/saadkamal/opensky) (MIT): taking the computer back, instant commands, the floating bar and speech on your own computer.
+- [AnyDive](https://github.com/jd-opensource/AnyDive), [localdive](https://github.com/EschatiaLabs/localdive) and [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) (Apache-2.0), and [Doppio](https://github.com/bigai-nlco/Doppio) (MIT): correcting a running task and talking over spoken answers.
 - "Following the Agent" (Agentrail Research, 2026): the task journal and look-alike warnings.
 
-Desktop control uses [uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) (Apache-2.0). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Desktop control uses [uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) (Apache-2.0). Speech uses OpenAI's Whisper (MIT) through [onnx-asr](https://github.com/istupakov/onnx-asr) (MIT). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## License
 
