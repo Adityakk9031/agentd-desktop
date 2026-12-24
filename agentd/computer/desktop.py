@@ -249,6 +249,17 @@ def _control(ref: str):
     return control
 
 
+_BROWSER_DOOR = re.compile(r"remote.debugging", re.IGNORECASE)
+
+
+def _not_the_browsers_door(window, control=None) -> None:
+    """Whether agentd may control the user's own browser is decided by the user, never by agentd pressing Allow."""
+    asking = [window.Name or ""] + [child.Name or "" for child in window.GetChildren()] + ([control.Name or ""] if control is not None else [])
+    if any(_BROWSER_DOOR.search(name) for name in asking):
+        raise Blocked("The browser is asking whether an app may control it, or this is the switch for that. Only the user may answer. "
+                      "Tell them, and use wait_for_user.")
+
+
 def _label(control) -> str:
     return re.sub(r"\s+", " ", (control.Name or control.ControlTypeName or "").strip())[:80]
 
@@ -808,6 +819,7 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
             w.interrupted = interrupted
             try:
                 interrupted()
+                _not_the_browsers_door(_current_window(), w.refs.get(str(args[0]).strip("[]")) if args and isinstance(args[0], str) else None)
                 return func(*args)
             finally:
                 w.interrupted = lambda: None
@@ -849,7 +861,7 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         if await w.run(_is_secret, control):
             raise Blocked("This is a password or security box. The agent may not type into it; ask the user with wait_for_user.")
         label = await w.run(_label, control)
-        if not await ask(f'Type into "{label}"', text[:2000]):
+        if not await ask(f'Type into "{label}"' + (" and press Enter" if press_enter else ""), text[:2000]):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
         result = await framed(_type, ref, text, press_enter)
         return result + ("\n\n" + await w.run(_snapshot) if press_enter else "")
@@ -939,7 +951,7 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
     async def desktop_type_text(text: str, press_enter: bool = False) -> Any:
         """Type text where the keyboard focus is (click the spot first with desktop_click_at). For boxes that desktop_read does not list."""
         window = await w.run(lambda: _current_window().Name)
-        if not await ask(f"Type text in {window}", text[:2000]):
+        if not await ask(f"Type text{' and press Enter' if press_enter else ''} in {window}", text[:2000]):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
         done = await framed(_type_text, text, bool(press_enter))
         return await picture(done + " The window now:")

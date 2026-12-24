@@ -526,7 +526,15 @@ def parse_search_results(page: str) -> List[dict]:
 def computer_facts() -> str:
     """A few facts the agent needs about where it is running."""
     system = {"win32": "Windows (commands run in PowerShell)", "darwin": "macOS (commands run in bash)"}.get(sys.platform, "Linux (commands run in bash)")
+    from agentd.computer.own_browser import chosen
+
+    own = chosen()
+    browser = (f" The browser tools work in the user's own {own.name}, where they are signed in: for Gmail, Google Calendar, LinkedIn, WhatsApp Web "
+               "and other sites of theirs just open the site and use it; no connection or sign-in is needed. You work in your own tabs there; "
+               'browser_tabs "theirs" lists the ones the user has open.') if own else (
+        " The browser tools open a separate browser in which the user is not signed in anywhere. If a task needs their signed-in Edge or Chrome, "
+        'say once that they can switch on "Use my own browser" under Tools.')
     return (
         f"Today is {datetime.now():%A %d %B %Y, %H:%M}. This computer runs {system}. "
-        f"Relative paths start in {workspace()}."
+        f"Relative paths start in {workspace()}.{browser}"
     )

@@ -33,6 +33,12 @@ openpyxl (https://foss.heptapod.net/openpyxl/openpyxl, MIT License) and
 python-docx (https://github.com/python-openxml/python-docx, MIT License), which uses
 lxml (https://github.com/lxml/lxml, BSD 3-Clause License).
 
+## The user's own browser
+
+agentd/computer/own_browser.py finds a running Edge or Chrome the way Chrome DevTools
+MCP does (https://github.com/ChromeDevTools/chrome-devtools-mcp, Apache License 2.0).
+No code was copied.
+
 ## Connected apps
 
 agentd/tools/ uses the MCP Python SDK (https://github.com/modelcontextprotocol/python-sdk,

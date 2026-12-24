@@ -38,6 +38,7 @@ _BAD_COMMANDS = [
     (r"\bdd\b.*\bof=/dev/", "writing to a raw disk"),
     (r"\brm\s+(-\w+\s+)*-\w*[rf]\w*\s+(-\w+\s+)*(/|~|\$home|[a-z]:[\\/]?)(\s|$|\*)", "deleting a whole drive or home folder"),
     (r"\b(remove-item|rmdir|rd|del|erase)\b[^|;&]*\s([a-z]:[\\/]?|~|\$home|\$env:userprofile|%userprofile%)\s*(\\\*|/\*)?(\s|$)", "deleting a whole drive or home folder"),
+    (r"remote[-_.]debugging|DevToolsActivePort", "controlling a browser from outside, which only the user may allow"),
     (_POWER, "shutting down or restarting"),
     (r"\breg(\.exe)?\s+(delete|add)\b|\b(set|remove|new)-itemproperty\b.*\bhk(lm|cu):", "editing the registry"),
     (r"\b(net\s+user|net\s+localgroup|new-localuser|add-localgroupmember|passwd|useradd|usermod)\b", "changing user accounts"),

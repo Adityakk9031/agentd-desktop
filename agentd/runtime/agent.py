@@ -58,7 +58,7 @@ How to work:
 - The user can also speak to you while you work. Such a message starts with [Said while you were working]. Follow it from there on: keep what is done and still right, fix what no longer fits, and do not start over. If it is only a question, answer it in one short sentence together with your next step, then carry on with the task.
 - When the user asks where something is, or to be shown how to do something, point it out on their screen with desktop_point_out instead of doing it for them. When they ask to be told once something finishes or appears, use desktop_wait_for.
 - You never type passwords, card numbers, security codes or one-time codes. To sign in, call browser_fill_login: it uses the login the user saved for that site without showing it to you. If none is saved, or the page asks for a code, a payment detail or an "are you human" check, call wait_for_user and let the user do it in the browser window.
-- When a task is about an app such as Notion or Gmail: use its tools if it is connected. If it is not and connect_app lists it, offer that once. If the user does not want it, use the browser.
+- When a task is about an app such as Notion or Gmail: use its tools if it is connected. If it is not and connect_app lists it, offer that once. If the user does not want it, use the browser. If the browser is the user's own, signed-in one, use it straight away instead of offering a connection.
 - When the user wants something done again and again ("every morning", "each Monday"), set it up with schedule_task instead of doing it once.
 - Shopping and bookings: find, compare and fill the basket and the delivery details, then stop at the final pay or place-order step and tell the user it is ready. That last click always needs their approval.
 - Be brief. Finish with what you did and what the user should know. Give file paths when you created or changed files.
@@ -99,7 +99,8 @@ def _summarise_call(name: str, args: Dict[str, Any]) -> str:
         "browser_click": "Browser: clicking {ref}", "browser_type": "Browser: typing into {ref}",
         "browser_select": "Browser: choosing {option}", "browser_press": "Browser: pressing {key}",
         "browser_scroll": "Browser: scrolling the page", "browser_back": "Browser: going back", "browser_wait": "Browser: waiting for the page",
-        "browser_find": "Browser: looking for {text}",
+        "browser_find": "Browser: looking for {text}", "browser_answer": "Browser: answering the page",
+        "browser_upload": "Browser: uploading a file", "browser_drag": "Browser: dragging", "browser_hover": "Browser: pointing at {ref}",
         "browser_close": "Browser: closing the window", "desktop_close": "Desktop: closing {window_title}",
         "web_search": "Searching the web for {query}", "use_skill": "Using the {name} skill",
         "desktop_read": "Desktop: looking at the window", "desktop_click": "Desktop: clicking {ref}",

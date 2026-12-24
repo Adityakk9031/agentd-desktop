@@ -1119,3 +1119,22 @@ Settings. What broke, now fixed and covered by tests:
   `tests/test_stop.py` checks it over a real connection.
 - **Photos and scans** had to be opened in a window and photographed. `look_at_file` shows
   a picture or a PDF page to the model directly: a scan in 4 s instead of 20, no questions.
+
+## 27. The user's own browser, and what websites really do (2026-12-25)
+
+Asked for by the user: Gmail and other sites without connecting anything, as Claude's
+browser extension does.
+
+- **Own Edge or Chrome** (`agentd/computer/own_browser.py`, chosen under Tools). Both
+  have a switch for this since version 144 on their inspect page; no extension is needed.
+  The browser asks "Allow remote debugging?" each time agentd starts using it.
+- **Limits**: agentd sees only tabs it opened or that those opened. Listing the user's
+  tabs, and working in one, each need a yes. Its own tabs close with it; the user's never.
+  Playwright's `no_defaults` leaves their downloads, colours and dialogs alone.
+- **It cannot let itself in**: the desktop tools refuse the browser's question and its
+  switch, and commands with "remote-debugging" are blocked.
+- **Before others see something** (Send, Post, Delete, Submit, Enter in a message box)
+  agentd asks and shows the text. Before, only paying asked. Full access skips it.
+- **Question boxes** of a page (OK / Cancel) were always answered Cancel, unseen.
+- **Uploads, dragging, pointing, framed pages** work without the Windows file window.
+- When typing includes Enter, the approval says so: in a chat app Enter sends.

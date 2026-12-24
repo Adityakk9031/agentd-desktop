@@ -793,7 +793,33 @@ $("connection-form").addEventListener("submit", async (event) => {
   } catch (error) { note("conn-error", "fail", error.message); }
 });
 
+let browserTimer = null;
+
+async function loadBrowserChoice(use) {
+  clearTimeout(browserTimer);
+  const list = $("browser-choice");
+  try {
+    const now = use === undefined ? await api("/api/browser") : await api("/api/browser", { method: "POST", body: JSON.stringify({ use }) });
+    const row = (id, name, text, extra) => el("div", { class: "tool-row" }, el("div", { class: "label" }, name), el("div", { class: "desc" }, text),
+      now.use === id ? el("span", { class: "in-use" }, extra ? "Chosen" : "In use") : el("button", { class: "btn small secondary", type: "button", onclick: () => loadBrowserChoice(id) }, "Use this"), extra);
+    const own = now.browsers.filter((b) => b.installed);
+    list.replaceChildren(...own.map((b) => {
+      const waiting = now.use === b.id && !b.switched_on;
+      const text = now.use !== b.id ? "Signed in where you are." : waiting ? "One step is left, and only you can do it:" : "Ready. The first time agentd uses it, press Allow in the browser.";
+      return row(b.id, `My own ${b.name.split(" ").pop()}`, text, waiting ? el("div", { class: "steps" },
+        ...b.steps.map((step, i) => el("div", { class: "step" }, `${i + 1}. ${step}`)),
+        el("div", { class: "step" }, `${b.name} warns that this gives an app full access to it. Turn it off there again whenever you like.`),
+        el("button", { class: "btn small", type: "button", onclick: (event) => {
+          navigator.clipboard.writeText(b.switch_page).then(() => { event.target.textContent = "Copied. Paste it in the address bar"; }, () => {});
+        } }, "Copy the address")) : null);
+    }), row("", "A separate browser", "Signed in nowhere, apart from your own tabs."));
+    const using = own.find((b) => b.id === now.use);
+    if (using && !using.switched_on && $("view-tools").classList.contains("active")) browserTimer = setTimeout(loadBrowserChoice, 3000);
+  } catch (error) { list.replaceChildren(el("p", { class: "note fail" }, error.message)); }
+}
+
 function loadTools() {
+  loadBrowserChoice();
   loadConnections(true);
   loadChatApps();
 }

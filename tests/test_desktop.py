@@ -62,19 +62,7 @@ def notepad():
         pytest.skip("Notepad did not open")
     yield path, name
     desktop.worker().window = None
-    # Close only our own test tab: Notepad brings back the tabs of a closed window. It may take a second try.
-    for _ in range(4):
-        ours = [c for c in auto.GetRootControl().GetChildren() if name in (c.Name or "")]
-        if not ours:
-            break
-        try:
-            ours[0].SetActive()
-            time.sleep(0.4)
-            if name in (auto.GetForegroundControl().GetTopLevelControl().Name or ""):
-                auto.SendKeys("{Ctrl}s", waitTime=0.6)  # into the temporary file, so it does not ask
-                auto.SendKeys("{Ctrl}w", waitTime=0.8)
-        except Exception:
-            time.sleep(0.5)
+    _close_own_tab(auto, name)
     time.sleep(1)
     for _ in range(10):
         try:
@@ -82,6 +70,34 @@ def notepad():
             break
         except OSError:
             time.sleep(0.3)
+
+
+def _close_own_tab(auto, name):
+    """Close the tab of our own test file by its name, never by a key press: that could hit a tab of the user."""
+    def tabs(control, depth=0):
+        for child in control.GetChildren():
+            if child.ControlTypeName == "TabItemControl":
+                yield child
+            elif depth < 8:
+                yield from tabs(child, depth + 1)
+
+    for _ in range(5):
+        found = [(w, t) for w in auto.GetRootControl().GetChildren() if w.ClassName == "Notepad"
+                 for t in tabs(w) if t.Name.startswith(name)]
+        if not found:
+            return
+        window, tab = found[0]
+        try:
+            tab.GetSelectionItemPattern().Select()
+            time.sleep(0.4)
+            tab.ButtonControl(AutomationId="CloseButton", searchDepth=3).GetInvokePattern().Invoke()
+            time.sleep(0.6)
+            question = window.ButtonControl(Name="Don't save", searchDepth=8)
+            if question.Exists(0.5, 0.1):
+                question.GetInvokePattern().Invoke()
+                time.sleep(0.5)
+        except Exception:
+            time.sleep(0.5)
 
 
 def tools(gate):

@@ -1,5 +1,6 @@
 """Windows' own Save dialog: agentd must save under the name it typed, never over the file the dialog suggested."""
 
+import os
 import subprocess
 import sys
 import time
@@ -23,7 +24,8 @@ def dialog(tmp_path):
     auto = pytest.importorskip("uiautomation")
     pytest.importorskip("tkinter")
     (tmp_path / "milk.txt").write_text("mine", encoding="utf-8")
-    process = subprocess.Popen([sys.executable, "-c", ASK_WHERE, str(tmp_path)], stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    process = subprocess.Popen([sys.executable, "-c", ASK_WHERE, str(tmp_path)], stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     window = auto.WindowControl(searchDepth=1, Name="agentd save test")
     if not window.Exists(15, 0.3):
         process.kill()
