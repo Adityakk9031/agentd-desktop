@@ -98,13 +98,20 @@ with the time it happened (the audit log keeps every approval).
       changes" on one that writes a file.
 
 ## 8. Connections
-- [ ] Tools page lists the built-in tools.
-- [ ] Add one MCP server you use (Tools → Add) → its tools appear; a tool that
-      changes something asks first.
+- [ ] Tools → Add an app → choose one you use (Notion, Todoist, Canva…). Your
+      browser opens its sign-in page; after you allow it, Tools says "Connected".
+- [ ] Ask something about it ("find my Notion page about…"): looking up runs on
+      its own; writing something there asks you first.
+- [ ] Quit agentd from the tray and open it again: the app is still connected.
+- [ ] Open "What it can do" and set one action to Off: agentd no longer uses it.
+- [ ] Without connecting it, ask for something in another listed app: agentd
+      offers to connect it.
+- [ ] "Every weekday at 8, give me a short tech news summary" → it asks, and the
+      task is then under Automations.
 - [ ] Telegram / Discord / Slack (optional): put the bot token in
       `%APPDATA%\agentd\.env` (for example `TELEGRAM_BOT_TOKEN=...`; see plan.md
       section 10) and restart the app. Message the bot → it says it is private.
-      Tools → Chat apps → Link my account, send the bot the code → "Linked".
+      Tools → Link my account, send the bot the code → "Linked".
       Now a task is answered, and approvals come as buttons in the chat.
 - [ ] From another person's account (a friend's phone): the bot does not obey,
       and pressing Approve in a shared group does nothing.

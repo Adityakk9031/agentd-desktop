@@ -17,7 +17,7 @@ the strictest list wins, so a broad allow can never override a specific deny.
 Configured from the environment (comma-separated globs):
 
     PERMISSION_DEFAULT=allow        # allow | ask | deny
-    PERMISSION_ALLOW=github_*,weather_*
+    PERMISSION_ALLOW=notion_*,todoist_*
     PERMISSION_ASK=*_post*,*_send*
     PERMISSION_DENY=*delete*,*drop*
 """

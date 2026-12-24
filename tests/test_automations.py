@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+import asyncio
+
 import pytest
 
 from agentd.services.automations import AutomationError, AutomationScheduler, AutomationStore, next_run
@@ -59,7 +61,7 @@ async def test_run_records_result_and_reschedules(store):
 
     async def runner(task, mode, **_):
         seen.append((task, mode))
-        return {"final_answer": "Hi!", "needs_review": False}
+        return {"final_answer": "Hi!"}
 
     done = await AutomationScheduler(store, runner).run_now(a.id)
 
@@ -83,21 +85,13 @@ async def test_failed_run_is_recorded_not_raised(store):
 
 
 @pytest.mark.asyncio
-async def test_review_results_go_to_the_approval_queue(store):
-    a = store.create("A", "risky task", kind="interval", every_minutes=30, now=NOON)
-    parked = []
-
-    class Queue:
-        def create(self, **kwargs):
-            parked.append(kwargs)
+async def test_a_task_nothing_could_do_counts_as_failed(store):
+    a = store.create("A", "task", kind="interval", every_minutes=30, now=NOON)
 
     async def runner(task, mode, **_):
-        return {"final_answer": "Draft", "needs_review": True, "plan": {}, "executor_results": [], "verification": {}}
+        return {"final_answer": "I could not finish this.", "failed": True}
 
-    done = await AutomationScheduler(store, runner, approval_queue=Queue()).run_now(a.id)
-
-    assert done.last_status == "review"
-    assert parked[0]["channel"] == "automation" and "risky task" in parked[0]["task"]
+    assert (await AutomationScheduler(store, runner).run_now(a.id)).last_status == "failed"
 
 
 def test_delete(store):
@@ -147,3 +141,36 @@ async def test_automation_runs_with_its_own_effort(store):
     assert seen["effort"] == "low" and current_effort() is None
     with pytest.raises(AutomationError):
         store.create("B", "task", effort="extreme", now=NOON)
+
+
+@pytest.mark.asyncio
+async def test_automations_can_be_made_and_stopped_in_the_chat(store):
+    from agentd.safety.gate import ActionGate
+    from agentd.services.automations import build_schedule_tools
+
+    asked, answer = [], ["once"]
+
+    def on_event(event):
+        if event["type"] == "approval":
+            asked.append(event)
+            asyncio.get_running_loop().call_soon(gate.resolve, event["id"], answer[0])
+
+    gate = ActionGate(mode="auto", interactive=True, on_event=on_event)  # asked even with full access: it runs unwatched
+    make, look = build_schedule_tools(gate, store)
+    brief = {"name": "Brief", "task": "Summarise the news", "time": "08:00", "days": ["Monday", "fri"]}
+
+    answer[0] = "deny"
+    assert "did not want" in await make.ainvoke(brief) and store.list() == []
+    answer[0] = "once"
+    assert "Mon, Fri at 08:00" in await make.ainvoke(brief)
+    made = store.list()[0]
+    assert (made.weekdays, made.access, made.enabled) == ([0, 4], "ask", True)
+    assert "only reads" in asked[-1]["detail"] and "Summarise the news" in asked[-1]["detail"]
+    assert "ERROR" in await make.ainvoke({**brief, "time": "25:00"}) and "ERROR" in await make.ainvoke({**brief, "days": ["someday"]})
+    assert "ERROR" in await make.ainvoke({**brief, "every_minutes": 1})
+
+    assert "Summarise the news" in await look.ainvoke({})
+    assert "ERROR" in await look.ainvoke({"stop": "Other"})
+    assert await look.ainvoke({"stop": "brief"}) == "Removed." and store.list() == []
+    # an automation cannot make more automations
+    assert "did not want" in await build_schedule_tools(ActionGate(mode="auto", interactive=False), store)[0].ainvoke(brief)

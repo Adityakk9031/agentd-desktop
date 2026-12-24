@@ -86,15 +86,61 @@ def load_keys(names: Optional[Iterable[str]] = None) -> List[str]:
     return loaded
 
 
-def delete_key(name: str) -> None:
-    os.environ.pop(name, None)
-    if keychain_enabled():
-        try:
-            import keyring
+# ---- longer secrets, such as the sign-ins of connected apps
 
-            keyring.delete_password(SERVICE, name)
-        except Exception:
-            pass
+APPS_SERVICE = "agentd-apps"
+PIECE = 1000  # Windows keeps at most 2560 bytes in one entry, and tokens can be longer
+
+
+def store_secret(name: str, text: str) -> bool:
+    """Keep a text of any length in the keychain. False when there is no usable keychain."""
+    if not keychain_enabled():
+        return False
+    pieces = [text[i:i + PIECE] for i in range(0, len(text), PIECE)] or [""]
+    try:
+        import keyring
+
+        before = int((keyring.get_password(APPS_SERVICE, name) or "1").partition("\n")[0])
+        for number, piece in enumerate(pieces[1:], 1):
+            keyring.set_password(APPS_SERVICE, f"{name}#{number}", piece)
+        keyring.set_password(APPS_SERVICE, name, f"{len(pieces)}\n{pieces[0]}")
+        for number in range(len(pieces), before):
+            keyring.delete_password(APPS_SERVICE, f"{name}#{number}")
+        return load_secret(name) == text
+    except Exception as exc:
+        logger.warning(f"Could not use the keychain for {name}: {type(exc).__name__}")
+        return False
+
+
+def load_secret(name: str) -> Optional[str]:
+    if not keychain_enabled():
+        return None
+    try:
+        import keyring
+
+        first = keyring.get_password(APPS_SERVICE, name)
+        if first is None:
+            return None
+        count, _, text = first.partition("\n")
+        return text + "".join(keyring.get_password(APPS_SERVICE, f"{name}#{n}") or "" for n in range(1, int(count)))
+    except Exception as exc:
+        logger.warning(f"Could not read {name} from the keychain: {type(exc).__name__}")
+        return None
+
+
+def delete_secret(name: str) -> None:
+    if not keychain_enabled():
+        return
+    try:
+        import keyring
+
+        first = keyring.get_password(APPS_SERVICE, name)
+        if first is not None:
+            for number in range(1, int(first.partition("\n")[0])):
+                keyring.delete_password(APPS_SERVICE, f"{name}#{number}")
+            keyring.delete_password(APPS_SERVICE, name)
+    except Exception as exc:
+        logger.warning(f"Could not remove {name} from the keychain: {type(exc).__name__}")
 
 
 def _env_file() -> Path:

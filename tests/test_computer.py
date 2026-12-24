@@ -216,7 +216,7 @@ async def test_agent_falls_back_before_acting_and_reports_when_no_model_works(ho
 
     result = await Agent(permissions=PermissionPolicy(), config=CONFIG, model_factory=dead).run("hi")
     assert "could not finish" in result["final_answer"] and "provider down" in result["final_answer"]
-    assert result["verification"]["issues"]
+    assert result["issues"] and result["failed"]
 
 
 @pytest.mark.asyncio

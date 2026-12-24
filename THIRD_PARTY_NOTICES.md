@@ -21,6 +21,15 @@ earlier conversations before each turn, and save_skill in
 agentd/runtime/skills.py follows Hermes Agent's /learn. No code was copied
 from either project.
 
+## Connected apps
+
+agentd/tools/ uses the MCP Python SDK (https://github.com/modelcontextprotocol/python-sdk,
+MIT License) and langchain-mcp-adapters (MIT License). Offering an app in the chat and a
+choice for each of its tools follow OpenClaw (MIT License), Goose
+(https://github.com/aaif-goose/goose, Apache License 2.0) and Hermes Agent (MIT License);
+making automations in the chat follows dusk bot (https://github.com/DuskBotAI/duskbot).
+No code was copied from these projects.
+
 ## Vision control, task journal and control frame
 
 The position grid and position actions in agentd/computer/desktop.py follow the

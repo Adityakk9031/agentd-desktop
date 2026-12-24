@@ -16,18 +16,18 @@ let currentModel = null;
 const MODES = {
   single: {
     title: "What can I do for you?",
-    sub: "I can work with your files, run commands and use your connected services. I ask before changing anything.",
+    sub: "I can work with your files, use your apps and browse the web. I ask before changing anything.",
     placeholder: "Give a task…",
-    ideas: ["What is taking up space in my Downloads folder?", "Create a notes.txt on my Desktop with today's date", "What's the weather in Bangalore?"],
+    ideas: ["What is taking up space in my Downloads folder?", "Create a notes.txt on my Desktop with today's date", "Open YouTube and play some lofi music"],
   },
   team: {
     title: "Put a team of agents on it",
     sub: "A supervisor splits your task, agents work on the parts at the same time, and a lead writes the answer.",
     placeholder: "Describe a bigger task for the team…",
     ideas: [
-      "Compare the top 3 Python web frameworks on GitHub and recommend one",
-      "Research today's AI news and the weather in Delhi, then write a morning brief",
-      "Find trending repositories and summarise what each one does",
+      "Compare the three best laptops under 60,000 rupees and recommend one",
+      "Plan a three-day trip to Goa: weather, places to see and a budget",
+      "Research today's AI news and write a one-page brief",
     ],
   },
 };
@@ -124,7 +124,7 @@ function renderEntry(entry) {
 
 // ---------------------------------------------------------------- navigation
 
-const loaders = { approvals: loadApprovals, tools: loadTools, automations: loadAutomations, logins: loadLogins };
+const loaders = { tools: loadTools, automations: loadAutomations, logins: loadLogins };
 
 function show(view) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
@@ -153,9 +153,6 @@ async function refreshStatus() {
     $("status-dot").className = `dot ${ready ? "ok" : "bad"}`;
     const planner = status.models.find((m) => m.role === "planner" && m.status === "ok");
     $("status-text").textContent = ready ? planner.model : "No model connected";
-    const count = $("approval-count");
-    count.hidden = !status.pending_approvals;
-    count.textContent = status.pending_approvals;
     return status;
   } catch {
     $("status-dot").className = "dot bad";
@@ -175,18 +172,6 @@ function addMessage(kind, ...content) {
   messages.append(node);
   messages.scrollTop = messages.scrollHeight;
   return node;
-}
-
-function stepList(plan, results) {
-  const byId = new Map((results || []).map((r) => [r.id, r]));
-  return (plan.steps || []).map((step) => {
-    const result = byId.get(step.id);
-    const state = !result ? pill("not run") : result.success ? pill("done", "ok")
-      : String(result.error || "").startsWith("Blocked by permission") ? pill("held", "warn") : pill("failed", "fail");
-    return el("div", { class: "step" },
-      el("div", {}, state, " ", el("strong", {}, step.title || `Step ${step.id}`), " ", el("code", {}, step.tool || "")),
-      result && !result.success ? el("div", { class: "err" }, result.error || "Failed") : null);
-  });
 }
 
 // --- the agent team board: live while running, and kept with the answer
@@ -274,7 +259,7 @@ function activityFeed(runId) {
     };
     buttons.append(
       el("button", { class: "btn small", type: "button", onclick: () => answer("once", event.kind === "handoff" ? "Continued" : "Allowed") },
-        event.kind === "handoff" ? "I've done it, continue" : event.kind === "purchase" ? "Yes, do it" : "Allow once"),
+        event.kind === "handoff" ? "I've done it, continue" : ({ purchase: "Yes, do it", connect: "Connect", automation: "Yes" })[event.kind] || "Allow once"),
       event.once_only ? null : el("button", { class: "btn small secondary", type: "button", onclick: () => answer("always", "Allowed for this task") }, "Allow for this task"),
       el("button", { class: "btn small secondary danger", type: "button", onclick: () => answer("deny", "Denied") }, "Deny"));
     card.append(buttons);
@@ -327,11 +312,8 @@ function learnButton() {
 }
 
 function renderResult(result) {
-  const verification = result.verification || {};
-  const summary = (verification.final_output || {}).summary;
-  const text = result.final_answer || summary || "Done.";
-  const source = verification.source === "llm" ? "AI-checked" : "Checked";
-  const issues = verification.issues || [];
+  const text = result.final_answer || "Done.";
+  const issues = result.issues || [];
   const parts = [];
 
   if (result.agents) {
@@ -342,40 +324,16 @@ function renderResult(result) {
   // Tasks with several steps can be kept as a skill (Hermes Agent's /learn): the agent writes it, you approve it
   const learnable = !result.agents && (result.actions || []).filter((x) => x.ok !== false).length >= 2;
   parts.push(el("div", { class: "body answer" }, renderMarkdown(text), copyButton(text), learnable ? learnButton() : null));
-  parts.push(el("div", { class: "meta" },
-    pill(`${source} ${percent(verification.confidence)}`, result.needs_review ? "warn" : "ok"),
-    issues.length ? pill(`${issues.length} issue${issues.length > 1 ? "s" : ""}`, "fail") : null,
-    result.needs_review ? "Waiting for your approval" : null));
+  parts.push(el("div", { class: "meta" }, result.failed ? pill("Not finished", "fail") : null));
   if (result.actions && result.actions.length) {
     const failed = result.actions.filter((a) => a.ok === false).length;
     parts.push(el("details", {}, el("summary", {},
       `${result.actions.length} action${result.actions.length > 1 ? "s" : ""}` + (failed ? `, ${failed} did not work` : "")),
       el("div", { class: "activity" }, actionList(result.actions))));
-  } else if (!result.agents && !result.actions) {
-    const steps = stepList(result.plan || {}, result.executor_results);
-    if (steps.length) parts.push(el("details", { open: result.needs_review }, el("summary", {}, `${steps.length} step${steps.length > 1 ? "s" : ""}`), steps));
   }
-  const node = addMessage("agent", ...parts);
-  if (result.approval_id) node.append(approvalActions(result.approval_id, node));
-}
-
-function approvalActions(id, container) {
-  const row = el("div", { class: "actions" });
-  const decide = async (decision) => {
-    row.querySelectorAll("button").forEach((b) => (b.disabled = true));
-    try {
-      await api(`/api/approvals/${id}/resolve`, { method: "POST", body: JSON.stringify({ decision, resolved_by: "desktop" }) });
-      row.replaceChildren(pill(decision === "approved" ? "Approved" : "Rejected", decision === "approved" ? "ok" : "fail"));
-    } catch (error) {
-      row.replaceChildren(el("span", { class: "muted" }, error.message));
-    }
-    refreshStatus();
-    if (container && container.dataset.reload) loadApprovals();
-  };
-  row.append(
-    el("button", { class: "btn small", onclick: () => decide("approved") }, "Approve"),
-    el("button", { class: "btn small secondary", onclick: () => decide("rejected") }, "Reject"));
-  return row;
+  if (issues.length && !result.failed) parts.push(el("details", {}, el("summary", {}, `${issues.length} problem${issues.length > 1 ? "s" : ""} on the way`),
+    issues.map((issue) => el("div", { class: "step" }, issue))));
+  addMessage("agent", ...parts);
 }
 
 taskInput.addEventListener("input", () => {
@@ -752,79 +710,92 @@ async function loadProviders(refresh) {
   } catch { /* shown by the status line */ }
 }
 
-// ----------------------------------------------------------------- approvals
-
-async function loadApprovals() {
-  const list = $("approvals");
-  try {
-    const { approvals } = await api("/api/approvals?status=pending");
-    if (!approvals.length) return list.replaceChildren(el("p", { class: "empty-note" }, "Nothing is waiting for you."));
-    list.replaceChildren(...approvals.map((a) => {
-      const summary = ((a.verification || {}).final_output || {}).summary;
-      const card = el("div", { class: "card", "data-reload": "1" },
-        el("div", { class: "title" }, a.task, pill(`confidence ${percent(a.confidence)}`, "warn"), pill(a.channel)),
-        el("p", {}, a.final_answer || summary || ""),
-        el("details", {}, el("summary", {}, "Steps"), stepList(a.plan || {}, a.executor_results)));
-      card.append(approvalActions(a.id, card));
-      return card;
-    }));
-  } catch (error) { list.replaceChildren(el("p", { class: "empty-note" }, error.message)); }
-}
-
 // --------------------------------------------------------------------- tools
 
-const SERVICES = { github: "GitHub", weather: "Weather", news: "News", discord: "Discord", slack: "Slack" };
-const PERMISSION_TEXT = { allow: "Runs on its own", ask: "Asks you first", deny: "Blocked" };
-let allTools = [];
+let appsTimer = null;
 
-function toolLabel(name, service) {
-  const rest = name.startsWith(service + "_") ? name.slice(service.length + 1) : name;
-  const words = rest.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+function appRow(app) {
+  const status = app.status || {};
+  const tools = status.tools || [];
+  const remote = app.transport !== "stdio";
+  const text = status.ok ? `Connected. ${tools.length} thing${tools.length === 1 ? "" : "s"} it can do.`
+    : status.waiting ? "Finish signing in, in your browser."
+    : status.sign_in ? status.error
+    : status.error ? `Could not connect. ${status.error}` : "Connecting…";
+  const button = remote && (status.sign_in || status.waiting)
+    ? el("button", { class: "btn small", type: "button", onclick: () => signIn(app.name) }, status.waiting ? "Open the page again" : "Sign in")
+    : status.error ? el("button", { class: "btn small secondary", type: "button", onclick: () => loadConnections(true) }, "Try again") : null;
+  return el("div", { class: "tool-row", "data-app": app.name },
+    el("div", { class: "label" }, app.label),
+    el("div", { class: "desc" }, text),
+    el("div", { class: "row-buttons" }, button, deleteButton(async () => {
+      try { await api(`/api/connections/${encodeURIComponent(app.name)}`, { method: "DELETE" }); } catch { /* already gone */ }
+      loadConnections();
+    }, "Remove")),
+    tools.length ? el("details", {}, el("summary", {}, "What it can do"),
+      tools.map((t) => el("label", { class: "step rule" }, t.name.replace(/[_-]+/g, " "), ruleChoice(app.name, t)))) : null);
 }
 
-function renderTools() {
-  const list = $("tools");
-  const query = $("tool-search").value.trim().toLowerCase();
-  const shown = allTools.filter((t) => !query || (t.name + " " + t.description).toLowerCase().includes(query));
-  const count = (kind) => allTools.filter((t) => t.permission === kind).length;
-  $("tools-summary").textContent = allTools.length
-    ? `${allTools.length} tools connected. ${count("allow")} run on their own, ${count("ask")} ask you first, ${count("deny")} blocked.`
-    : "What the agent can use, and whether it must ask first.";
-  if (!allTools.length) return list.replaceChildren(el("p", { class: "empty-note" }, "No tools are connected."));
-  if (!shown.length) return list.replaceChildren(el("p", { class: "empty-note" }, "No tool matches your search."));
-
-  const groups = new Map();
-  for (const tool of shown) {
-    const service = tool.server || tool.name.split("_")[0];
-    if (!groups.has(service)) groups.set(service, []);
-    groups.get(service).push(tool);
-  }
-  list.replaceChildren(...[...groups.entries()].map(([service, tools]) => {
-    const name = SERVICES[service] || service.charAt(0).toUpperCase() + service.slice(1);
-    const kinds = [...new Set(tools.map((t) => t.permission))];
-    return el("div", { class: "card tool-group" },
-      el("div", { class: "tool-group-head" },
-        el("span", { class: "avatar" }, name.charAt(0)),
-        el("div", {}, el("div", { class: "name" }, name), el("div", { class: "muted" }, tools.length + (tools.length === 1 ? " tool" : " tools"))),
-        el("div", { class: "legend" }, kinds.map((k) => pill(PERMISSION_TEXT[k] || k, k)))),
-      tools.map((t) => el("div", { class: "tool-row" },
-        el("div", { class: "label" }, toolLabel(t.name, service), el("code", {}, t.name)),
-        el("div", { class: "desc" }, t.description),
-        pill(PERMISSION_TEXT[t.permission] || t.permission, t.permission))));
-  }));
+function ruleChoice(app, tool) {
+  const choice = el("select", {}, [["auto", "On its own"], ["ask", "Asks first"], ["off", "Off"]]
+    .filter(([value]) => value !== "auto" || !tool.spends)  // money is always asked about
+    .map(([value, label]) => el("option", { value }, label)));
+  choice.value = tool.rule;
+  choice.addEventListener("change", async () => {
+    try { await api(`/api/connections/${encodeURIComponent(app)}/rule`, { method: "PUT", body: JSON.stringify({ tool: tool.name, rule: choice.value }) }); tool.rule = choice.value; }
+    catch { choice.value = tool.rule; }
+  });
+  return choice;
 }
 
-async function loadConnections() {
-  const list = $("connections");
+function showConnections({ servers, apps }) {
+  $("connections").replaceChildren(...(servers.length ? servers.map(appRow)
+    : [el("p", { class: "empty-note" }, "No apps yet. Add one, for example Notion or Todoist.")]));
+  $("app-choices").replaceChildren(...apps.map((app) => el("button", { type: "button", "data-app": app.id, onclick: () => signIn(app.id) },
+    el("strong", {}, app.label), el("span", {}, app.about))));
+}
+
+async function loadConnections(check = false) {
+  clearTimeout(appsTimer);
   try {
-    const { servers } = await api("/api/connections");
-    list.replaceChildren(...servers.map((s) => el("div", { class: "card tool-row" },
-      el("div", { class: "label" }, s.name, el("code", {}, s.transport === "stdio" ? [s.command, ...(s.args || [])].join(" ") : s.url)),
-      el("div", { class: "desc" }, !s.status ? "Connects the next time the agent starts a task."
-        : s.status.ok ? `Connected: ${s.status.tools} tool${s.status.tools === 1 ? "" : "s"}` : `Could not connect: ${s.status.error}`),
-      deleteButton(async () => { await api(`/api/connections/${encodeURIComponent(s.name)}`, { method: "DELETE" }); loadConnections(); loadTools(); }))));
-  } catch (error) { list.replaceChildren(el("p", { class: "note fail" }, error.message)); }
+    let shown = await api("/api/connections");
+    showConnections(shown);
+    if (check && shown.servers.length) showConnections(shown = await api("/api/connections?check=true"));
+    // While the user signs in in the browser, look every two seconds whether it is done
+    clearTimeout(appsTimer);
+    if (shown.servers.some((s) => (s.status || {}).waiting) && $("view-tools").classList.contains("active")) appsTimer = setTimeout(loadConnections, 2000);
+  } catch (error) { $("connections").replaceChildren(el("p", { class: "note fail" }, error.message)); }
+}
+
+async function signIn(name) {
+  $("app-dialog").close();
+  try { await api(`/api/connections/${encodeURIComponent(name)}/sign-in`, { method: "POST" }); }
+  catch (error) { return $("connections").append(el("p", { class: "note fail" }, error.message)); }
+  loadConnections();
+}
+
+$("app-add").addEventListener("click", () => { note("conn-error"); $("app-dialog").showModal(); });
+$("app-close").addEventListener("click", () => $("app-dialog").close());
+
+$("connection-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const target = $("conn-target").value.trim(), parts = target.split(/\s+/);
+  const secrets = Object.fromEntries($("conn-secrets").value.split("\n").map((line) => line.trim()).filter((line) => line.includes("="))
+    .map((line) => [line.split("=")[0].trim(), line.slice(line.indexOf("=") + 1).trim()]));
+  const body = /^https?:/i.test(target)
+    ? { name: $("conn-name").value, transport: "http", url: target, headers: secrets }
+    : { name: $("conn-name").value, transport: "stdio", command: parts[0], args: parts.slice(1), env: secrets };
+  try {
+    await api("/api/connections", { method: "POST", body: JSON.stringify(body) });
+    $("connection-form").reset();
+    $("app-dialog").close();
+    loadConnections(true);
+  } catch (error) { note("conn-error", "fail", error.message); }
+});
+
+function loadTools() {
+  loadConnections(true);
+  loadChatApps();
 }
 
 const linkCodes = {};  // chat app -> { code, until, people }: the codes on show
@@ -839,15 +810,25 @@ async function loadChatApps() {
       const shown = linkCodes[app.id];
       if (shown && (Date.now() > shown.until || app.people.map((p) => p.linked_at).join() !== shown.people)) delete linkCodes[app.id];
     }
-    list.replaceChildren(...apps.flatMap(chatAppRows));
+    list.replaceChildren(...apps.filter((app) => app.id !== "slack" || !app.missing.length).flatMap(chatAppRows));
     if (Object.keys(linkCodes).length && $("view-tools").classList.contains("active")) chatAppsTimer = setTimeout(loadChatApps, 2000);
   } catch (error) { list.replaceChildren(el("p", { class: "note fail" }, error.message)); }
 }
 
+const CHAT_APP_STEPS = {
+  telegram: ["1. In Telegram, open @BotFather and send /newbot. It gives you a token.",
+    "2. Add the line TELEGRAM_BOT_TOKEN=your token to agentd's .env file.",
+    "3. Restart agentd, come back here and link your account."],
+  discord: ["1. On discord.com/developers, make an application with a bot, turn on Message Content Intent, and copy the bot's token.",
+    "2. Invite the bot to a server of yours.",
+    "3. Add the line DISCORD_BOT_TOKEN=your token to agentd's .env file.",
+    "4. Restart agentd, come back here and link your account."],
+};
+
 function chatAppRows(app) {
   const shown = linkCodes[app.id];
   let text = app.people.length ? "On. Only the people below can use it." : "On, but it obeys nobody yet. Link your account to use it.";
-  if (app.missing.length) text = `Not set up. Add ${app.missing.join(" and ")} to agentd's .env file, then restart agentd.`;
+  if (app.missing.length) text = "Not set up.";
   else if (!app.running) text = "Could not start. Check the bot token, then restart agentd.";
   else if (shown) text = `Send this code to your ${app.name} bot within ${shown.minutes} minutes. It works once, so do not share it.`;
   const link = async () => {
@@ -862,7 +843,8 @@ function chatAppRows(app) {
       el("div", { class: "label" }, app.name),
       el("div", { class: "desc" }, text),
       shown ? el("div", { class: "link-code" }, shown.code)
-        : app.running && el("button", { class: "btn small secondary", type: "button", onclick: link }, app.people.length ? "Link another account" : "Link my account")),
+        : app.running && el("button", { class: "btn small secondary", type: "button", onclick: link }, app.people.length ? "Link another account" : "Link my account"),
+      app.missing.length ? el("details", {}, el("summary", {}, "How to set it up"), (CHAT_APP_STEPS[app.id] || []).map((step) => el("div", { class: "step" }, step))) : null),
     ...app.people.map((person) => el("div", { class: "tool-row person" },
       el("div", { class: "label" }, person.name || person.id, el("code", {}, person.id)),
       el("div", { class: "desc" }, `Linked ${when(person.linked_at)}`),
@@ -872,44 +854,6 @@ function chatAppRows(app) {
       }, "Unlink"))),
   ];
 }
-
-$("conn-transport").addEventListener("change", () => {
-  const local = $("conn-transport").value === "stdio";
-  $("conn-command-field").hidden = !local;
-  $("conn-url-field").hidden = local;
-});
-
-$("connection-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const local = $("conn-transport").value === "stdio";
-  const secrets = Object.fromEntries($("conn-secrets").value.split("\n").map((line) => line.trim()).filter(Boolean)
-    .map((line) => [line.split("=")[0].trim(), line.slice(line.indexOf("=") + 1).trim()]));
-  const parts = $("conn-command").value.trim().split(/\s+/).filter(Boolean);
-  const body = local
-    ? { name: $("conn-name").value, transport: "stdio", command: parts[0] || "", args: parts.slice(1), env: secrets }
-    : { name: $("conn-name").value, transport: "http", url: $("conn-url").value.trim(), headers: secrets };
-  try {
-    await api("/api/connections", { method: "POST", body: JSON.stringify(body) });
-    $("connection-form").reset();
-    $("conn-command-field").hidden = false; $("conn-url-field").hidden = true;
-    note("conn-error", "ok", "Saved. Checking the connection…");
-    await loadTools();
-    await loadConnections();
-    note("conn-error");
-  } catch (error) { note("conn-error", "fail", error.message); }
-});
-
-async function loadTools() {
-  loadConnections();
-  loadChatApps();
-  const list = $("tools");
-  if (!allTools.length) list.replaceChildren(el("p", { class: "empty-note" }, "Loading tools…"));
-  try {
-    allTools = (await api("/api/tools")).tools;
-    renderTools();
-  } catch (error) { list.replaceChildren(el("p", { class: "empty-note" }, error.message)); }
-}
-$("tool-search").addEventListener("input", renderTools);
 
 // --------------------------------------------------------------- automations
 
@@ -943,7 +887,7 @@ async function loadAutomations() {
     if (!automations.length) {
       return list.replaceChildren(el("p", { class: "empty-note" }, "No automations yet. Create one to have the agent work on a schedule."));
     }
-    const statusPill = { ok: ["done", "ok"], review: ["needs approval", "warn"], failed: ["failed", "fail"], skipped: ["missed", "warn"] };
+    const statusPill = { ok: ["done", "ok"], review: ["needs you", "warn"], failed: ["failed", "fail"], skipped: ["missed", "warn"] };
     list.replaceChildren(...automations.map((a) => {
       const act = async (path, options) => {
         try { await api(path, options); await loadAutomations(); }

@@ -1,7 +1,6 @@
 """Audit log — a durable record of what the agent decided and did.
 
-Every permission check, verification and human approval is written here with
-its outcome, so a user can always answer "what did the agent do, and why?".
+What agents and quick commands did is written here with its outcome, so a user can always answer "what did the agent do, and why?".
 Backed by SQLite (stdlib only) in the local data folder.
 """
 
@@ -69,30 +68,6 @@ class AuditLog:
                 ),
             )
         return event_id
-
-    def set_outcome(self, event_id: str, outcome: str) -> None:
-        """Update the outcome of a previously logged event."""
-        with closing(self._connect()) as conn, conn:
-            conn.execute(
-                "UPDATE audit_events SET outcome = ? WHERE id = ?", (outcome, event_id)
-            )
-
-    def stats(self) -> Dict[str, Any]:
-        """Aggregate counts for GET /api/audit/stats."""
-        with closing(self._connect()) as conn:
-            total = conn.execute("SELECT COUNT(*) AS total FROM audit_events").fetchone()
-            by_node = conn.execute(
-                "SELECT node, COUNT(*) AS count FROM audit_events GROUP BY node ORDER BY count DESC"
-            ).fetchall()
-            by_outcome = conn.execute(
-                "SELECT COALESCE(outcome, 'none') AS outcome, COUNT(*) AS count"
-                " FROM audit_events GROUP BY outcome ORDER BY count DESC"
-            ).fetchall()
-        return {
-            "total_events": int(total["total"] or 0),
-            "by_node": {r["node"]: int(r["count"]) for r in by_node},
-            "by_outcome": {r["outcome"]: int(r["count"]) for r in by_outcome},
-        }
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)

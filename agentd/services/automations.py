@@ -6,7 +6,7 @@ An automation is a task in plain words plus a schedule:
 - ``daily``:    every day at HH:MM (this computer's local time)
 
 A background loop runs whatever is due. Results are stored with the
-automation; a result that needs review also goes to the approval queue.
+automation.
 Stored in SQLite in the local data folder.
 """
 
@@ -51,7 +51,7 @@ class Automation:
     created_at: str = ""
     next_run_at: Optional[str] = None
     last_run_at: Optional[str] = None
-    last_status: Optional[str] = None   # "ok" | "review" | "failed"
+    last_status: Optional[str] = None   # "ok" | "failed" ("review" in older files)
     last_result: Optional[str] = None
 
     def as_dict(self) -> Dict[str, Any]:
@@ -223,10 +223,9 @@ class AutomationStore:
 class AutomationScheduler:
     """Runs due automations in the background, one run per automation at a time."""
 
-    def __init__(self, store: AutomationStore, runner: Runner, approval_queue: Any = None, poll_seconds: float = 20.0):
+    def __init__(self, store: AutomationStore, runner: Runner, poll_seconds: float = 20.0):
         self.store = store
         self.runner = runner
-        self.approval_queue = approval_queue
         self.poll_seconds = poll_seconds
         self.running: set = set()
         self._loop_task: Optional[asyncio.Task] = None
@@ -279,14 +278,8 @@ class AutomationScheduler:
         effort_token = set_effort(automation.effort) if automation.effort else None
         try:
             result = await self.runner(automation.task, automation.mode, access=automation.access)
-            answer = result.get("final_answer") or ((result.get("verification") or {}).get("final_output") or {}).get("summary") or "Done."
-            status = "review" if result.get("needs_review") else "ok"
-            if status == "review" and self.approval_queue is not None:
-                self.approval_queue.create(
-                    channel="automation", chat_ref=automation.id, task=f"[{automation.name}] {automation.task}",
-                    plan=result.get("plan") or {}, executor_results=result.get("executor_results") or [],
-                    verification=result.get("verification") or {}, final_answer=result.get("final_answer"),
-                )
+            answer = result.get("final_answer") or "Done."
+            status = "failed" if result.get("failed") else "ok"
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -298,3 +291,46 @@ class AutomationScheduler:
                 reset_effort(effort_token)
             self.running.discard(automation_id)
         return self.store.record_run(automation_id, status, answer)
+
+
+def build_schedule_tools(gate: Any, store: Optional[AutomationStore] = None) -> List[Any]:
+    """Automations made and stopped in the chat: "do this every morning at 8"."""
+    from langchain_core.tools import StructuredTool
+
+    async def schedule_task(name: str, task: str, time: str = "09:00", days: Optional[List[str]] = None,
+                            every_minutes: int = 0, may_change_things: bool = False) -> str:
+        """Set up a task that agentd repeats by itself while it is running. name: a short title. task: the whole instruction, understandable on its own later. time: HH:MM on this computer's clock, with days: any of mon..sun (empty = every day). Or every_minutes: 5 or more, instead of a time. may_change_things: true only if the task must create, change or send something; else it only reads and reports."""
+        try:
+            weekdays = [[d.lower() for d in DAY_NAMES].index(day.strip().lower()[:3]) for day in days or []]
+        except ValueError:
+            return "ERROR: days must be from mon, tue, wed, thu, fri, sat, sun."
+        kind = "interval" if every_minutes else "daily"
+        settings = dict(name=name, task=task, kind=kind, every_minutes=every_minutes or 60, daily_time=time, weekdays=weekdays,
+                        access="smart" if may_change_things else "ask")
+        try:
+            validate(name, task, "single", kind, settings["every_minutes"], time, "", weekdays)
+        except AutomationError as exc:
+            return f"ERROR: {exc}"
+        when = describe_schedule(Automation(id="", **settings))
+        rights = "It may make routine changes without asking." if may_change_things else "It only reads and reports."
+        # Always asked: it will run when nobody is watching
+        if not await gate.request("automation", f'Repeat "{name.strip()[:80]}"', f"{when}\n\n{task.strip()}\n\n{rights}", force=True):
+            return "The user did not want this automation."
+        made = (store or AutomationStore()).create(**settings)
+        return f"Set up. {when}, next on {made.next_run_at.replace('T', ' at ')}. The user finds the results and can change it under Automations."
+
+    async def scheduled_tasks(stop: str = "") -> str:
+        """The tasks agentd repeats by itself, with when they run and their last result. stop: the name of one to remove."""
+        items = (store or AutomationStore()).list()
+        if stop:
+            found = [a for a in items if a.name.lower() == stop.strip().lower()]
+            if len(found) != 1:
+                return f"ERROR: {'several are' if found else 'none is'} called that. There are: " + ", ".join(a.name for a in items)
+            if not await gate.request("automation", f'Stop and remove "{found[0].name}"', describe_schedule(found[0]), force=True):
+                return "The user wants to keep it."
+            (store or AutomationStore()).delete(found[0].id)
+            return "Removed."
+        return json.dumps([{"name": a.name, "when": describe_schedule(a), "on": a.enabled, "task": a.task[:300], "last": a.last_status,
+                            "last_result": (a.last_result or "")[:600]} for a in items]) if items else "There are none."
+
+    return [StructuredTool.from_function(coroutine=f, name=f.__name__, description=f.__doc__) for f in (schedule_task, scheduled_tasks)]

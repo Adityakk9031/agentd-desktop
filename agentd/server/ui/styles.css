@@ -37,8 +37,6 @@ nav { display: flex; flex-direction: column; gap: 1px; }
   padding: 8px 10px; border-radius: 8px; color: var(--text); }
 .nav-item:hover { background: var(--hover); }
 .nav-item.active { background: var(--hover); font-weight: 600; }
-.nav-item .count { margin-left: auto; }
-.count { background: var(--accent); color: var(--accent-text); border-radius: 10px; padding: 0 7px; font-size: 12px; font-weight: 600; }
 .recents-title { font-size: 12px; color: var(--muted); padding: 14px 10px 4px; }
 .recents { flex: 1; min-height: 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
 .recent { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; background: none; border: 0;
@@ -186,26 +184,38 @@ dialog .note { margin: 8px 0 0; }
 }
 
 /* ------------------------------------------------------------------ tools */
-.search { width: 220px; border-radius: 10px; }
-.tool-group { padding: 0; overflow: hidden; }
-.tool-group-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
-.avatar { width: 34px; height: 34px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
-  display: grid; place-items: center; font-weight: 700; font-size: 15px; flex: none; }
-.tool-group-head .name { font-weight: 650; font-size: 15.5px; }
-.tool-group-head .muted { font-size: 13px; }
-.tool-group-head .legend { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.part { margin: 26px 0 8px; font-size: 16px; }
+.part + .muted, .part-head .muted { margin: 0 0 10px; }
+.part-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.part-head .btn { flex: none; margin-bottom: 10px; }
+.abilities { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.abilities > div { border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; background: var(--panel); }
+.abilities span { display: block; color: var(--muted); font-size: 13px; }
+.card.rows { padding: 0; overflow: hidden; }
+.rows .empty-note { padding: 20px 18px; margin: 0; }
+.rows details { grid-column: 1 / -1; }
+.step.rule { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.step.rule select { flex: none; }
+.app-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.app-choices button { text-align: left; border: 1px solid var(--border); border-radius: 12px; padding: 10px 13px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.app-choices button:hover { background: var(--hover); }
+.app-choices button span { display: block; color: var(--muted); font-size: 13px; }
+#app-dialog { width: min(560px, 92vw); }
+#app-dialog textarea { width: 100%; }
+#app-dialog .actions { margin-top: 14px; }
+.meta:empty { display: none; }
 .tool-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; padding: 12px 18px; border-bottom: 1px solid var(--border); align-items: center; }
 .tool-row:last-child { border-bottom: 0; }
 .tool-row:hover { background: var(--hover); }
 .tool-row .label { font-weight: 600; }
 .tool-row .label code { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .tool-row .desc { grid-column: 1; color: var(--muted); font-size: 13.5px; }
-.tool-row .pill { grid-row: 1 / span 2; grid-column: 2; }
-.tool-row .btn, .link-code { grid-row: 1 / span 2; grid-column: 2; }
+.row-buttons { display: flex; gap: 8px; }
+.tool-row > .btn, .row-buttons, .link-code { grid-row: 1 / span 2; grid-column: 2; }
 .tool-row.person { padding-left: 36px; }
 .link-code { font: 650 22px ui-monospace, "Cascadia Code", Consolas, monospace; letter-spacing: 2px; user-select: all; }
 
-/* -------------------------------------------------- live actions, approvals */
+/* -------------------------------------------------- live actions, questions */
 .activity { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .act { display: flex; align-items: flex-start; gap: 9px; font-size: 13.5px; color: var(--muted); }
 .act .mark { width: 14px; height: 14px; margin-top: 3px; flex: none; border-radius: 50%; }

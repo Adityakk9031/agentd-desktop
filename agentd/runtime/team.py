@@ -124,7 +124,7 @@ class Team:
             emit("combining")
             answer = await asyncio.to_thread(self._combine, task, reports)
 
-        return self._result(task, plan, reports, answer, held)
+        return self._result(reports, answer)
 
     # ------------------------------------------------------------ planning
 
@@ -155,6 +155,9 @@ class Team:
         agents = []
         for index, raw in enumerate(plan["agents"][:MAX_AGENTS], 1):
             wanted = [n for n in (raw.get("tools") or []) if n in known]
+            pair = {"find_app_tools", "use_app_tool"}  # one is no use without the other
+            if pair & set(wanted):
+                wanted += [n for n in sorted(pair) if n in known and n not in wanted]
             agents.append({
                 "id": index,
                 "name": str(raw.get("name") or f"Agent {index}")[:40],
@@ -240,33 +243,13 @@ class Team:
     # --------------------------------------------------------------- result
 
     @staticmethod
-    def _result(task, plan, reports, answer, held) -> Dict[str, Any]:
-        """Same shape as the single-agent workflow, so every door can show it."""
+    def _result(reports, answer) -> Dict[str, Any]:
+        """Same shape as a single agent's result, so every door can show it."""
         failed = [r for r in reports if not r["success"]]
-        issues = [{"step_id": r["id"], "issue": f"{r['name']} failed: {r['error']}", "fix_action": "Run again"} for r in failed]
-        confidence = round(max(0.0, (len(reports) - len(failed)) / len(reports) - 0.1 * len(failed)), 2)
         return {
-            "plan": {
-                "task_summary": plan["summary"],
-                "steps": [
-                    {"id": r["id"], "title": f"{r['name']} · {r['role']}", "description": r["task"],
-                     "tool": ", ".join(dict.fromkeys(r["tools_used"])) or "no tools", "inputs": {}}
-                    for r in reports
-                ],
-            },
-            "executor_results": [
-                {"id": r["id"], "success": r["success"], "error": r["error"],
-                 "tool_call": {"name": "agent", "args": {"task": r["task"]}},
-                 "tool_result": {"data": {"report": r["output"]}} if r["success"] else {}, "attempts": 1}
-                for r in reports
-            ],
-            "verification": {
-                "source": "local", "confidence": confidence, "issues": issues,
-                "final_output": {"summary": answer[:800], "evidence": []},
-                "verifier_metadata": {"mode": "team", "agents": len(reports), "held_tools": held},
-            },
-            "needs_review": not reports or len(failed) == len(reports),
             "final_answer": answer,
+            "failed": len(failed) == len(reports),
+            "issues": [f"{r['name']} failed: {r['error']}" for r in failed],
             "agents": [
                 {k: r[k] for k in ("id", "name", "role", "task", "success", "output", "error", "tools_used", "model")}
                 for r in reports

@@ -1,10 +1,8 @@
 """Channel layer — one agent brain, many doors.
 
-Telegram, Discord, Slack (and the web UI later) all route through
-:class:`ChannelManager`: an inbound message becomes a task, the workflow
-runs, and the reply carries a verification badge.
-Below-threshold results become approval cards with Approve/Reject buttons
-instead of being silently committed.
+Telegram, Discord and Slack all route through :class:`ChannelManager`: an
+inbound message becomes a task, the agent runs, and its questions arrive as
+cards with Approve/Reject buttons.
 
 Only linked people (see linking.py) can give tasks or answer questions. The
 manager checks that, so no channel can forget to.
@@ -20,56 +18,15 @@ from agentd.channels.linking import LinkedPeople, NotLinked, Person
 
 logger = logging.getLogger("agentd.channels.base")
 
-_BADGE_LABELS = {
-    "llm": "AI-checked",
-    "local": "Checked",
-}
-
-
 LINKED_REPLY = "Linked. This bot now does what you ask, on the computer where agentd is running. Send me a task to begin."
-PRIVATE_REPLY = ("This bot is private. If it is yours, open agentd, go to Tools, then Chat apps, "
+PRIVATE_REPLY = ("This bot is private. If it is yours, open agentd, go to Tools, "
                  "click Link my account, and send me the code it shows.")
 NOT_YOURS = "Only people linked to this bot in agentd can answer that."
 
 
-def format_score_badge(verification: Dict[str, Any]) -> str:
-    """Render the badge shown under every reply, e.g. `✅ AI-checked 94%`."""
-    if not verification:
-        return ""
-    source = str(verification.get("source", "local"))
-    try:
-        pct = int(round(float(verification.get("confidence", 0.0)) * 100))
-    except (TypeError, ValueError):
-        pct = 0
-    label = _BADGE_LABELS.get(source, "Checked")
-    return f"✅ {label} {pct}%"
-
-
 def format_task_reply(task: str, result: Dict[str, Any]) -> str:
-    """Human-facing reply for a completed (committed) task."""
-    verification = result.get("verification") or {}
-    lines: list[str] = []
-
-    final_answer = result.get("final_answer")
-    if final_answer:
-        lines.append(str(final_answer)[:3500])
-    else:
-        summary = (verification.get("final_output") or {}).get("summary")
-        if summary:
-            lines.append(str(summary)[:3500])
-        else:
-            evidence = verification.get("final_output", {}).get("evidence") or []
-            for ev in evidence[:5]:
-                data = ev.get("data") or {}
-                keys = ", ".join(str(k) for k in list(data)[:5]) if isinstance(data, dict) else ""
-                lines.append(f"• {ev.get('tool', 'step')}: {keys or 'done'}")
-
-    if not lines:
-        lines.append(f"Task completed: {task}")
-
-    lines.append("")
-    lines.append(format_score_badge(verification))
-    return "\n".join(lines)
+    """The message a finished task is answered with."""
+    return str(result.get("final_answer") or f"Task completed: {task}")[:3500]
 
 
 @dataclass
@@ -80,37 +37,14 @@ class ActionCard:
     chat_ref: str
     task: str                      # what the agent wants to do
     final_answer: Optional[str]    # the detail (command, file contents, ...)
-    kind: str = "action"
-    confidence: float = 1.0
-    verification: Dict[str, Any] = field(default_factory=dict)
 
 
-def format_approval_card(approval) -> str:
+def format_approval_card(card: ActionCard) -> str:
     """The text shown above Approve/Reject buttons on every channel."""
-    if getattr(approval, "kind", "") == "action":
-        lines = [f"\U0001F512 The agent wants to: {str(approval.task)[:300]}"]
-        if approval.final_answer:
-            lines += ["", str(approval.final_answer)[:1500]]
-        lines += ["", "Approve to let it continue, reject to skip this step."]
-        return "\n".join(lines)
-    try:
-        conf = int(round(float(approval.confidence or 0.0) * 100))
-    except (TypeError, ValueError):
-        conf = 0
-
-    lines = [f"🔒 Approval needed (confidence {conf}%)", f"Task: {str(approval.task)[:300]}"]
-
-    if approval.final_answer:
-        lines.append("")
-        lines.append(str(approval.final_answer)[:1500])
-    else:
-        summary = ((approval.verification or {}).get("final_output") or {}).get("summary")
-        if summary:
-            lines.append("")
-            lines.append(str(summary)[:1500])
-
-    lines.append("")
-    lines.append("This fell below your autonomy threshold — approve to commit and save it to memory, reject to log a correction.")
+    lines = [f"\U0001F512 The agent wants to: {str(card.task)[:300]}"]
+    if card.final_answer:
+        lines += ["", str(card.final_answer)[:1500]]
+    lines += ["", "Approve to let it continue, reject to skip this step."]
     return "\n".join(lines)
 
 
@@ -140,15 +74,14 @@ class MessagingChannel(ABC):
 
     @abstractmethod
     async def send_approval(self, approval) -> None:
-        """Render an Approval as an interactive Approve/Reject card."""
+        """Show a question from the agent with Approve/Reject buttons."""
 
 
 class ChannelManager:
-    """Routes inbound messages into the workflow and approvals back out."""
+    """Routes inbound messages to the agent and its questions back out."""
 
-    def __init__(self, workflow_service, approval_queue):
+    def __init__(self, workflow_service):
         self.workflow_service = workflow_service
-        self.approval_queue = approval_queue
         self.channels: Dict[str, MessagingChannel] = {}
         self.pending_actions: Dict[str, Any] = {}          # question id -> the run's gate
         self.histories: Dict[str, List[Dict[str, str]]] = {}  # per chat, so follow-ups make sense
@@ -179,10 +112,9 @@ class ChannelManager:
         self, channel: MessagingChannel, text: str, chat_ref: str, person: Person
     ) -> Optional[str]:
         """
-        Run an inbound message through the workflow, if a linked person sent it.
+        Give an inbound message to the agent, if a linked person sent it.
 
-        Returns the reply text to send, or None when an approval card was
-        already sent instead (the caller should not double-reply).
+        Returns the reply to send, or None when there is nothing to say.
         """
         text = (text or "").strip()
         if not text:
@@ -212,23 +144,6 @@ class ChannelManager:
         for gate in list(self.running.get((channel, person_id), ())):
             gate.stop()
         return gone
-
-    async def _park_for_review(self, channel: "MessagingChannel", text: str, chat_ref: str, result: Dict[str, Any]) -> Optional[str]:
-        """A result that needs a person goes to the approval queue and arrives as a card."""
-        if result.get("needs_review"):
-            approval = self.approval_queue.create(
-                channel=channel.name,
-                chat_ref=chat_ref,
-                task=text,
-                plan=result.get("plan") or {},
-                executor_results=result.get("executor_results") or [],
-                verification=result.get("verification") or {},
-                final_answer=result.get("final_answer"),
-            )
-            await channel.send_approval(approval)
-            return None
-
-        return format_task_reply(text, result)
 
     async def _run_agent(self, channel: MessagingChannel, text: str, chat_ref: str, person: Person) -> Optional[str]:
         """Run the tool-using agent; its questions arrive in the chat as buttons."""
@@ -260,7 +175,7 @@ class ChannelManager:
                 self.pending_actions.pop(action_id, None)
         history += [{"role": "user", "content": text}, {"role": "assistant", "content": result.get("final_answer") or ""}]
         del history[:-12]
-        return await self._park_for_review(channel, text, chat_ref, result)
+        return format_task_reply(text, result)
 
     async def handle_approval_callback(
         self, approval_id: str, decision: str, person: Person
@@ -274,9 +189,4 @@ class ChannelManager:
             if not gate.resolve(approval_id, "once" if allowed else "deny"):
                 return "That question is no longer waiting for an answer."
             return "Allowed. The agent is continuing." if allowed else "Denied. The agent will skip that step."
-        approval = self.approval_queue.resolve(approval_id, decision, f"{person.channel}:{person.name or person.id}")
-        if approval is None:
-            return "That approval was already handled or does not exist."
-        if decision == "approved":
-            return "✅ Approved — result committed and the approach saved to memory."
-        return "❌ Rejected — logged as a correction."
+        return "That question was already answered or is too old."

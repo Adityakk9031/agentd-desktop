@@ -1,4 +1,4 @@
-"""Main FastAPI application for AI Operations Assistant."""
+"""agentd's server: the app's screens and everything they ask for."""
 
 import asyncio
 import hmac
@@ -41,9 +41,7 @@ for _noisy in ("httpx", "httpcore"):
 # Single source of truth for the app version
 from agentd import __version__ as APP_VERSION  # noqa: E402
 
-# Approval queue + channel manager are built at startup (lifespan) so the
-# memory callback and channel tokens are wired once.
-approval_queue: Optional["ApprovalQueue"] = None
+# Built at start-up, when the bot tokens are known
 channel_manager: Optional["ChannelManager"] = None
 
 
@@ -67,24 +65,21 @@ async def _warm_up() -> None:
         apps.installed()
         voice.warm()
 
-    from agentd.tools.langchain_tools import built_in
+    from agentd.tools.connected import connected_tools
 
     try:
-        await built_in.get()
+        await asyncio.gather(asyncio.to_thread(load), connected_tools())
     except Exception as exc:
-        logger.warning(f"The built-in tools did not start: {exc}")
-    await asyncio.to_thread(load)
+        logger.warning(f"Not every connected app could be started: {type(exc).__name__}")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start configured chat channels (Telegram / Discord / Slack); stop on exit."""
-    global approval_queue, channel_manager
+    global channel_manager
 
-    from agentd.services.approval_queue import ApprovalQueue
     from agentd.channels import build_channel_manager
-    approval_queue = ApprovalQueue()
-    channel_manager = build_channel_manager(workflow_service, approval_queue)
+    channel_manager = build_channel_manager(workflow_service)
     await channel_manager.start_all()
 
     async def run_automation_task(task: str, mode: str, access: str = "ask"):
@@ -99,7 +94,7 @@ async def lifespan(app: FastAPI):
         return await workflow_service.run_agent(task, gate=gate)
 
     global scheduler
-    scheduler = AutomationScheduler(automation_store, run_automation_task, approval_queue)
+    scheduler = AutomationScheduler(automation_store, run_automation_task)
     scheduler.start()
     warming = asyncio.create_task(_warm_up()) if API_TOKEN else None  # the desktop app: be ready before the first message
     active = list(channel_manager.channels.keys())
@@ -109,9 +104,9 @@ async def lifespan(app: FastAPI):
 
     if warming is not None:
         warming.cancel()
-    from agentd.tools.langchain_tools import built_in
+    from agentd.tools.connected import close_all
 
-    await built_in.close()
+    await close_all()
     await scheduler.stop()
     await channel_manager.stop_all()
     try:
@@ -124,7 +119,7 @@ async def lifespan(app: FastAPI):
 
 # Initialize FastAPI app
 app = FastAPI(
-    title="AI Operations Assistant",
+    title="agentd",
     description="Open-source agent runtime: bring your own model, connect any MCP tool, approve risky actions",
     version=APP_VERSION,
     lifespan=lifespan,
@@ -203,12 +198,9 @@ class TaskRequest(BaseModel):
 
 
 class SubmitResponse(BaseModel):
-    plan: Dict[str, Any]
-    executor_results: list[Dict[str, Any]]
-    verification: Dict[str, Any]
-    needs_review: bool = False
     final_answer: Optional[str] = None
-    approval_id: Optional[str] = None
+    failed: bool = False
+    issues: list[str] = []  # what went wrong on the way, in words
     agents: Optional[list[Dict[str, Any]]] = None
     actions: Optional[list[Dict[str, Any]]] = None
     model: Optional[str] = None
@@ -233,7 +225,6 @@ async def status():
         "models_source": source,
         "models_error": error,
         "channels": list(channel_manager.channels.keys()) if channel_manager else [],
-        "pending_approvals": len(approval_queue.list(status="pending")) if approval_queue else 0,
     }
 
 
@@ -253,24 +244,6 @@ async def model_catalog(refresh: bool = False):
     providers = await asyncio.to_thread(full_catalog, refresh)
     chain = load_models_config().chain("worker")
     return {"providers": providers, "current": chain[0].id if chain else None}
-
-
-@app.get("/api/settings/providers")
-async def list_providers():
-    """Providers the setup form offers, and whether a key is already stored."""
-    from agentd.models.config import PROVIDERS
-
-    return {
-        "providers": [
-            {
-                "id": name,
-                "needs_key": bool(info.api_key_env),
-                "has_key": any(os.getenv(e) for e in (info.api_key_env, *info.extra_key_envs) if e),
-                "package": info.package,
-            }
-            for name, info in PROVIDERS.items()
-        ]
-    }
 
 
 class ModelListRequest(BaseModel):
@@ -323,38 +296,6 @@ async def set_model(request: ModelSettingRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@app.get("/api/tools")
-async def list_tools():
-    """Connected tools and what the permission rules say about each."""
-    from agentd.safety.permissions import PermissionPolicy
-    from agentd.tools.langchain_tools import get_mcp_tools
-
-    from agentd.runtime.agent import WRITE_WORDS
-
-    policy = PermissionPolicy.from_env()
-    tools = await get_mcp_tools()  # built-in and your own servers
-
-    def permission(tool) -> str:
-        meta = getattr(tool, "metadata", None) or {}
-        action = policy.check(tool.name)[0]
-        if meta.get("agentd_server") and action != "deny":  # same rule the agent applies
-            reads_only = meta.get("readOnlyHint") is True and not meta.get("destructiveHint") and not WRITE_WORDS.search(tool.name)
-            return "allow" if reads_only else "ask"
-        return action
-
-    return {
-        "tools": [
-            {
-                "name": t.name,
-                "description": (getattr(t, "description", "") or "").strip(),
-                "permission": permission(t),
-                "server": (getattr(t, "metadata", None) or {}).get("agentd_server"),
-            }
-            for t in tools
-        ]
-    }
-
-
 @app.get("/", include_in_schema=False)
 async def home():
     if UI_DIR.is_dir():
@@ -366,11 +307,10 @@ async def home():
 async def root():
     """Root endpoint with API information."""
     return {
-        "name": "AI Operations Assistant",
+        "name": "agentd",
         "version": APP_VERSION,
         "endpoints": {
-            "/api/submit": "Run a task with the agent (mode=agent) or a team of agents (mode=team)",
-            "/api/audit/stats": "Counts of audited agent events by node and outcome"
+            "/api/submit": "Run a task with the agent (mode=agent) or a team of agents (mode=team)"
         }
     }
 
@@ -514,13 +454,23 @@ async def unlink_person(name: str, person_id: str):
     return {"ok": True}
 
 
-@app.get("/api/connections")
-async def list_connections():
-    """Your own MCP servers (environment and header values hidden) and how the last load went."""
-    from agentd.tools import connections
-    from agentd.tools.langchain_tools import SERVER_STATUS
+_signing_in: Dict[str, asyncio.Task] = {}
 
-    return {"servers": [{**s, "status": SERVER_STATUS.get(s["name"])} for s in connections.listing()]}
+
+@app.get("/api/connections")
+async def list_connections(check: bool = False):
+    """The connected apps (secrets hidden), how each is doing, and the apps that can be added with one click.
+
+    check: connect what is not connected and try again what failed."""
+    from agentd.tools import connections
+    from agentd.tools.connected import STATUS, connected_tools
+
+    if check:
+        await connected_tools(retry=True)
+    servers = connections.listing()
+    there = {s["name"] for s in servers}
+    return {"servers": [{**s, "status": STATUS.get(s["name"])} for s in servers],
+            "apps": [{"id": name, "label": app["label"], "about": app["about"]} for name, app in connections.APPS.items() if name not in there]}
 
 
 @app.post("/api/connections")
@@ -533,10 +483,50 @@ async def add_connection(request: ConnectionRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/connections/{name}/sign-in")
+async def sign_in_connection(name: str):
+    """Open the app's sign-in page in the browser. How it goes is in /api/connections."""
+    from agentd.tools import connected, connections
+
+    if name in connections.APPS and name not in connections.load():
+        connections.add_app(name)
+    if connections.load().get(name, {}).get("transport") in (None, "stdio"):
+        raise HTTPException(status_code=404, detail="No app with that name")
+    before = _signing_in.pop(name, None)
+    if before is not None:
+        before.cancel()
+    connected.STATUS[name] = {"ok": False, "waiting": True}
+    _signing_in[name] = asyncio.create_task(connected.sign_in_to(name))
+    return {"ok": True}
+
+
+class ToolRule(BaseModel):
+    tool: str
+    rule: str
+
+
+@app.put("/api/connections/{name}/rule")
+async def set_tool_rule(name: str, request: ToolRule):
+    """Whether one tool of an app runs on its own, asks first or is never used."""
+    from agentd.tools import connections
+    from agentd.tools.connected import connected_tools
+
+    try:
+        connections.set_rule(name, request.tool, request.rule)
+    except connections.ConnectionError_ as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await connected_tools()
+    return {"ok": True}
+
+
 @app.delete("/api/connections/{name}")
 async def remove_connection(name: str):
-    from agentd.tools import connections
+    from agentd.tools import connected, connections
 
+    task = _signing_in.pop(name, None)
+    if task is not None:
+        task.cancel()
+    await connected.disconnect(name)
     if not connections.remove(name):
         raise HTTPException(status_code=404, detail="No connection with that name")
     return {"ok": True}
@@ -649,9 +639,7 @@ async def _instant(request: TaskRequest) -> Optional[SubmitResponse]:
     audit_log.log(node="instant", event=f"{done['kind']}: {request.task}"[:500], value=done["answer"][:200],
                   outcome="done" if done["ok"] else "failed")
     action = {"id": "instant", "tool": "instant", "summary": done["answer"], "ok": done["ok"], "preview": "", "args": {}}
-    result = Agent._result(request.task, done["answer"], [action], [], "instant")
-    return SubmitResponse(plan=result["plan"], executor_results=result["executor_results"], verification=result["verification"],
-                          final_answer=done["answer"], actions=result.get("actions"), model="instant")
+    return SubmitResponse(**Agent._result(done["answer"], [action], [], "instant"))
 
 
 # ------------------------------------------------------------------ voice
@@ -713,17 +701,7 @@ async def voice_transcribe(request: Request, language: str = ""):
 
 @app.post("/api/submit", response_model=SubmitResponse)
 async def submit_task(request: TaskRequest, http_request: Request):
-    """
-    Submit a task for complete execution (Memory -> Plan -> Execute -> Verify -> SaveMemory).
-    
-    Orchestrated via LangGraph StateGraph workflow backed by Pinecone vector DB memory.
-    
-    Args:
-        request: TaskRequest with task description
-        
-    Returns:
-        SubmitResponse with plan, execution results, and verification
-    """
+    """Run a task and answer when it is done. Progress is at /api/runs/{run_id} meanwhile."""
     try:
         logger.info(f"Task ({request.mode}): '{request.task[:120]}'")
         if request.mode != "team":
@@ -758,32 +736,8 @@ async def submit_task(request: TaskRequest, http_request: Request):
                 raise HTTPException(status_code=499, detail="Stopped")
         result = run.result()
 
-        # Park results that need a human, exactly like the chat channels do
-        approval_id = None
-        if result.get("needs_review") and approval_queue is not None:
-            approval_id = approval_queue.create(
-                channel="api",
-                chat_ref="api",
-                task=request.task,
-                plan=result.get("plan") or {},
-                executor_results=result.get("executor_results") or [],
-                verification=result.get("verification") or {},
-                final_answer=result.get("final_answer"),
-            ).id
+        return SubmitResponse(**{name: result[name] for name in SubmitResponse.model_fields if result.get(name) is not None})
 
-        return SubmitResponse(
-            approval_id=approval_id,
-            agents=result.get("agents"),
-            actions=result.get("actions"),
-            model=result.get("model"),
-            journal=result.get("journal"),
-            plan=result["plan"],
-            executor_results=result["executor_results"],
-            verification=result["verification"],
-            needs_review=result.get("needs_review", False),
-            final_answer=result.get("final_answer"),
-        )
-        
     except HTTPException:
         raise
     except asyncio.CancelledError:
@@ -792,51 +746,6 @@ async def submit_task(request: TaskRequest, http_request: Request):
         logger.error(f"Task submission failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Task submission failed: {str(e)}")
 
-
-
-@app.get("/api/approvals")
-async def list_approvals(status: str = "pending"):
-    """List approvals (default: pending) — the queue behind Earned Autonomy."""
-    if approval_queue is None:
-        raise HTTPException(status_code=503, detail="Approval queue not initialized")
-    try:
-        return {
-            "approvals": [a.as_dict() for a in approval_queue.list(status=status)]
-        }
-    except Exception as e:
-        logger.error(f"Listing approvals failed: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Listing approvals failed: {str(e)}")
-
-
-class ApprovalResolveRequest(BaseModel):
-    decision: str  # "approved" | "rejected"
-    resolved_by: Optional[str] = None
-
-
-@app.post("/api/approvals/{approval_id}/resolve")
-async def resolve_approval(approval_id: str, request: ApprovalResolveRequest):
-    """Approve or reject a parked result (same path the chat buttons use)."""
-    if approval_queue is None:
-        raise HTTPException(status_code=503, detail="Approval queue not initialized")
-    if request.decision not in ("approved", "rejected"):
-        raise HTTPException(status_code=400, detail="decision must be 'approved' or 'rejected'")
-    try:
-        approval = approval_queue.resolve(approval_id, request.decision, request.resolved_by)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if approval is None:
-        raise HTTPException(status_code=404, detail="Approval not found or already resolved")
-    return approval.as_dict()
-
-
-@app.get("/api/audit/stats")
-async def audit_stats():
-    """Counts of audited agent events (permission checks, verifications, approvals)."""
-    try:
-        return audit_log.stats()
-    except Exception as e:
-        logger.error(f"Audit stats failed: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Audit stats failed: {str(e)}")
 
 
 @app.get("/health")

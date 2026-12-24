@@ -1,9 +1,8 @@
 """The real server, driven the way the app drives it (no model, no network).
 
-The FastAPI app is started in a throwaway folder with chat channels and
-cloud memory switched off, and the workflow replaced by a fake. Everything
-else is the real code: routes, token check, approval queue, automations,
-scheduler, run progress.
+The FastAPI app is started in a throwaway folder with chat channels
+switched off, and the workflow replaced by a fake. Everything else is the
+real code: routes, token check, automations, scheduler, run progress.
 """
 
 import asyncio
@@ -14,15 +13,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-REVIEW_RESULT = {
-    "plan": {"task_summary": "Risky thing", "steps": []},
-    "executor_results": [],
-    "verification": {"source": "local", "confidence": 0.4, "issues": [], "final_output": {"summary": "Draft"}},
-    "needs_review": True,
-    "final_answer": "A drafted answer",
-}
-OK_RESULT = {**REVIEW_RESULT, "needs_review": False, "final_answer": "All done", "journal": "1. [files] Reading a.txt",
-             "verification": {**REVIEW_RESULT["verification"], "confidence": 0.95}}
+OK_RESULT = {"final_answer": "All done", "failed": False, "issues": [], "journal": "1. [files] Reading a.txt"}
 
 
 @pytest.fixture(scope="module")
@@ -31,7 +22,7 @@ def server(tmp_path_factory):
     patch = pytest.MonkeyPatch()
     patch.chdir(folder)
     # Empty (not missing) so the project's real .env cannot switch them back on
-    for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "SLACK_APP_TOKEN", "PINECONE_API_KEY", "AGENTD_API_TOKEN", "ALLOWED_ORIGINS"):
+    for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "SLACK_APP_TOKEN", "AGENTD_API_TOKEN", "ALLOWED_ORIGINS"):
         patch.setenv(name, "")
     patch.setenv("AGENTD_MODEL_DEFAULT", "ollama:test-model")
     sys.modules.pop("agentd.server.app", None)
@@ -43,7 +34,7 @@ def server(tmp_path_factory):
         calls.append(("single", task))
         if "slow" in task:
             await asyncio.sleep(30)
-        return dict(REVIEW_RESULT if "risky" in task else OK_RESULT)
+        return dict(OK_RESULT)
 
     async def fake_team(task, on_event=None):
         calls.append(("team", task))
@@ -92,7 +83,7 @@ def test_status_reports_models_and_counts(server):
 def test_single_task_round_trip(server):
     client, _, calls = server
     reply = client.post("/api/submit", json={"task": "say hi"}).json()
-    assert reply["final_answer"] == "All done" and reply["needs_review"] is False and reply["approval_id"] is None
+    assert reply["final_answer"] == "All done" and reply["failed"] is False and reply["issues"] == []
     assert ("agent", "say hi", 0) in calls
     assert reply["journal"] == "1. [files] Reading a.txt"  # the app sends it back with follow-ups
 
@@ -149,21 +140,33 @@ def test_team_task_returns_agents_and_live_progress(server):
     assert ("team", "big job") in calls
 
 
-def test_review_result_is_parked_then_approved(server):
+def test_apps_can_be_added_signed_in_and_removed(server, monkeypatch):
     client, _, _ = server
-    reply = client.post("/api/submit", json={"task": "risky thing"}).json()
-    approval_id = reply["approval_id"]
-    assert reply["needs_review"] is True and approval_id
+    from agentd.tools import connected, connections
 
-    pending = client.get("/api/approvals?status=pending").json()["approvals"]
-    assert [a["id"] for a in pending] == [approval_id] and pending[0]["channel"] == "api"
-    assert client.get("/api/status").json()["pending_approvals"] == 1
+    asked = []
 
-    assert client.post(f"/api/approvals/{approval_id}/resolve", json={"decision": "maybe"}).status_code == 400
-    done = client.post(f"/api/approvals/{approval_id}/resolve", json={"decision": "approved", "resolved_by": "test"}).json()
-    assert done["status"] == "approved"
-    assert client.get("/api/approvals?status=pending").json()["approvals"] == []
-    assert client.post(f"/api/approvals/{approval_id}/resolve", json={"decision": "rejected"}).status_code == 404
+    async def sign_in_to(name):
+        asked.append(name)
+
+    monkeypatch.setattr(connected, "sign_in_to", sign_in_to)
+    page = client.get("/api/connections").json()
+    assert page["servers"] == [] and {"notion", "todoist"} <= {a["id"] for a in page["apps"]}
+
+    assert client.post("/api/connections/notion/sign-in").json() == {"ok": True}
+    page = client.get("/api/connections").json()
+    assert asked == ["notion"] and page["servers"][0]["label"] == "Notion" and page["servers"][0]["status"]["waiting"]
+    assert "notion" not in {a["id"] for a in page["apps"]}
+    assert client.delete("/api/connections/notion").json() == {"ok": True} and connections.load() == {}
+    assert client.delete("/api/connections/notion").status_code == 404
+    assert client.post("/api/connections/unknown/sign-in").status_code == 404
+
+    client.post("/api/connections", json={"name": "broken", "transport": "stdio", "command": "no-such-program-here", "env": {"TOKEN": "s3cret"}})
+    page = client.get("/api/connections?check=true")
+    assert "was not found" in page.json()["servers"][0]["status"]["error"] and "s3cret" not in page.text
+    assert client.put("/api/connections/broken/rule", json={"tool": "x", "rule": "off"}).json() == {"ok": True}
+    assert client.put("/api/connections/broken/rule", json={"tool": "x", "rule": "maybe"}).status_code == 400
+    client.delete("/api/connections/broken")
 
 
 def test_automation_lifecycle_runs_through_the_scheduler(server):
@@ -197,8 +200,6 @@ def test_settings_reject_bad_input_without_calling_any_provider(server):
     assert client.post("/api/settings/models/list", json={"provider": "nope"}).status_code == 400
     assert client.post("/api/settings/key", json={"provider": "openai", "api_key": ""}).status_code == 400
     assert client.post("/api/settings/model", json={"provider": "nope", "model": "x"}).status_code == 400
-    providers = {p["id"]: p for p in client.get("/api/settings/providers").json()["providers"]}
-    assert providers["openai"]["needs_key"] is True and providers["ollama"]["needs_key"] is False
 
 
 def test_token_is_required_once_set(server, monkeypatch):

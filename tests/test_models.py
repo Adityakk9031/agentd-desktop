@@ -52,7 +52,6 @@ def test_legacy_gemini_key_still_works(clean_env, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     config = load_models_config()
     assert [s.id for s in config.chain("planner")] == ["google_genai:gemini-3.5-flash"]
-    assert config.chain("embeddings")[0].dimensions == 768
 
 
 def test_yaml_roles_fallbacks_and_provider_defaults(clean_env):
@@ -74,7 +73,6 @@ providers:
     worker = config.chain("worker")  # falls back to default
     assert [s.id for s in worker] == ["openai:gpt-5.4-mini", "google_genai:gemini-3.5-flash", "ollama:llama3.1"]
     assert worker[2].base_url == "http://gpu-box:11434"
-    assert config.chain("embeddings") == []  # embeddings never borrow a chat model
 
 
 def test_env_overrides_yaml(clean_env, monkeypatch):
@@ -193,7 +191,6 @@ def test_doctor_flags_missing_key_and_unconfigured_roles(clean_env):
 
     assert checks[("planner", "openai:gpt-5.4-mini")].status == FAIL
     assert "OPENAI_API_KEY" in checks[("planner", "openai:gpt-5.4-mini")].message
-    assert checks[("embeddings", "-")].status == WARN
     ollama = checks[("planner", "ollama:llama3.1")]
     assert ollama.status in (OK, FAIL)  # OK if langchain-ollama is installed
     if ollama.status == FAIL:
@@ -216,7 +213,6 @@ def test_factory_caps_provider_retries_but_allows_override():
     assert _kwargs(parse_spec("openai:gpt-5.4-mini"))["max_retries"] == DEFAULT_MAX_RETRIES
     assert _kwargs(parse_spec({"model": "openai:gpt-5.4-mini", "max_retries": 5}))["max_retries"] == 5
     assert "max_retries" not in _kwargs(parse_spec("ollama:llama3.1"))
-    assert "max_retries" not in _kwargs(parse_spec("openai:text-embedding-3-small"), embeddings=True)
 
 
 # ------------------------------------------------------------ settings screen
@@ -376,7 +372,6 @@ def test_effort_is_passed_in_each_providers_own_words(clean_env, monkeypatch):
         assert _kwargs(parse_spec("anthropic:claude-sonnet-5-5"))["reasoning_effort"] == "low"
         assert _kwargs(parse_spec("google_genai:gemini-3.5-flash"))["thinking_level"] == "low"
         assert "reasoning_effort" not in _kwargs(parse_spec("ollama:llama3.1"))
-        assert "reasoning_effort" not in _kwargs(parse_spec("openai:text-embedding-3-small"), embeddings=True)
         # a per-model setting in the config file wins
         assert _kwargs(parse_spec({"model": "openai:gpt-5.4", "reasoning_effort": "high"}))["reasoning_effort"] == "high"
     finally:

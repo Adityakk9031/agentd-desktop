@@ -2,10 +2,9 @@
 
 Roles
 -----
-- ``planner``:    turns a task into a plan
-- ``worker``:     writes direct answers and final summaries
-- ``verifier``:   optional AI check of results
-- ``embeddings``: turns text into vectors for memory
+- ``planner``:  splits a task between the agents of a team
+- ``worker``:   does the work and writes the answers
+- ``verifier``: approves routine actions at the access level "Approve routine actions"
 
 Every role falls back to ``default`` when it is not set. Each role has a
 primary model plus an ordered list of fallbacks: when a model fails (quota
@@ -24,7 +23,6 @@ Sources, lowest to highest priority
        AGENTD_MODEL_DEFAULT=openai:gpt-5.4-mini
        AGENTD_MODEL_PLANNER=anthropic:claude-sonnet-5-5
        AGENTD_MODEL_PLANNER_FALLBACKS=google_genai:gemini-3.5-flash,ollama:llama3.1
-       AGENTD_MODEL_EMBEDDINGS=openai:text-embedding-3-small
 """
 
 import os
@@ -32,8 +30,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-ROLES = ("planner", "worker", "verifier", "embeddings")
-CHAT_ROLES = ("planner", "worker", "verifier")
+ROLES = ("planner", "worker", "verifier")
 DEFAULT_CONFIG_FILE = "agentd.yaml"
 
 
@@ -126,7 +123,6 @@ class ModelSpec:
     base_url: Optional[str] = None        # OpenAI-compatible servers, remote Ollama, proxies
     api_key_env: Optional[str] = None     # read the key from this env var instead of the default
     temperature: Optional[float] = None
-    dimensions: Optional[int] = None      # embeddings only
     params: Dict[str, Any] = field(default_factory=dict, hash=False, compare=False)
 
     @property
@@ -173,7 +169,7 @@ def parse_spec(value: Any) -> ModelSpec:
     provider, model = provider.strip().lower(), model.strip()
     if not provider or not model:
         raise ModelConfigError(f"Model {value!r} must be written as 'provider:model'")
-    known = {"base_url", "api_key_env", "temperature", "dimensions", "fallbacks"}
+    known = {"base_url", "api_key_env", "temperature", "fallbacks"}
     options.pop("fallbacks", None)
     return ModelSpec(
         provider=provider,
@@ -181,7 +177,6 @@ def parse_spec(value: Any) -> ModelSpec:
         base_url=options.pop("base_url", None),
         api_key_env=options.pop("api_key_env", None),
         temperature=options.pop("temperature", None),
-        dimensions=options.pop("dimensions", None),
         params={k: v for k, v in options.items() if k not in known},
     )
 
@@ -203,10 +198,10 @@ class ModelsConfig:
 
     def chain(self, role: str) -> List[ModelSpec]:
         """Ordered models for a role (role first, then ``default``)."""
-        cfg = self.roles.get(role) or (self.roles.get("default") if role != "embeddings" else None)
+        cfg = self.roles.get(role) or self.roles.get("default")
         chain = cfg.chain if cfg else []
         override = _model_override.get()
-        if override and role != "embeddings":
+        if override:
             first = parse_spec(override)
             return [first] + [spec for spec in chain if spec.id != first.id]  # the rest stay as fallbacks
         return chain
@@ -255,9 +250,6 @@ def load_models_config(config_path: Optional[str] = None) -> ModelsConfig:
     if os.getenv("GEMINI_API_KEY"):
         model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
         roles["default"] = RoleConfig(parse_spec(f"google_genai:{model}"))
-        roles["embeddings"] = RoleConfig(parse_spec(
-            {"model": "google_genai:models/gemini-embedding-001", "dimensions": 768}
-        ))
         sources.append("GEMINI_API_KEY")
 
     # 2. agentd.yaml
@@ -267,6 +259,8 @@ def load_models_config(config_path: Optional[str] = None) -> ModelsConfig:
         data = _load_yaml(path)
         providers = data.get("providers") or {}
         for role, value in (data.get("models") or {}).items():
+            if role == "embeddings":  # written by older versions
+                continue
             if role not in ("default", *ROLES):
                 raise ModelConfigError(f"{path}: unknown model role {role!r}; use default or {', '.join(ROLES)}")
             roles[role] = _role_from_value(value)

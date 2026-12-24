@@ -1,4 +1,4 @@
-"""Build LangChain chat and embedding models from a ModelSpec."""
+"""Build LangChain chat models from a ModelSpec."""
 
 from typing import Any, Dict
 
@@ -39,29 +39,23 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_TIMEOUT_SECONDS = 120
 
 
-def _kwargs(spec: ModelSpec, embeddings: bool = False) -> Dict[str, Any]:
+def _kwargs(spec: ModelSpec) -> Dict[str, Any]:
     kwargs: Dict[str, Any] = {}
-    if not embeddings and spec.provider in _RETRY_AWARE:
+    if spec.provider in _RETRY_AWARE:
         kwargs["max_retries"] = DEFAULT_MAX_RETRIES
         kwargs["timeout"] = DEFAULT_TIMEOUT_SECONDS
-    if not embeddings:
-        effort = effort_argument(spec)
-        if effort:
-            kwargs[effort[0]] = effort[1]
+    effort = effort_argument(spec)
+    if effort:
+        kwargs[effort[0]] = effort[1]
     kwargs.update(spec.params)
     if spec.base_url:
         kwargs["base_url"] = spec.base_url
-    if not embeddings and spec.temperature is not None:
+    if spec.temperature is not None:
         kwargs["temperature"] = spec.temperature
     key = spec.api_key()
     if key:
         info = spec.info
         kwargs[info.key_kwarg if info else "api_key"] = key
-    if embeddings and spec.dimensions:
-        # Each provider names this setting differently
-        dim_arg = {"google_genai": "output_dimensionality", "openai": "dimensions"}.get(spec.provider)
-        if dim_arg:
-            kwargs[dim_arg] = spec.dimensions
     return kwargs
 
 
@@ -86,19 +80,3 @@ def build_chat_model(spec: ModelSpec):
         raise _missing_package_error(spec, exc) from exc
     except ValueError as exc:
         raise ModelConfigError(f"Cannot create model {spec.id}: {exc}") from exc
-
-
-def build_embeddings(spec: ModelSpec):
-    """Create an embeddings model; raises MissingProviderPackage / ModelConfigError."""
-    from langchain.embeddings import init_embeddings
-
-    if spec.needs_key() and not spec.api_key():
-        raise ModelConfigError(
-            f"Embeddings {spec.id} need an API key in {' or '.join(spec.key_envs())}"
-        )
-    try:
-        return init_embeddings(spec.model, provider=spec.provider, **_kwargs(spec, embeddings=True))
-    except ImportError as exc:
-        raise _missing_package_error(spec, exc) from exc
-    except ValueError as exc:
-        raise ModelConfigError(f"Cannot create embeddings {spec.id}: {exc}") from exc

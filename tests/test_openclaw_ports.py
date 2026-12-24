@@ -168,7 +168,7 @@ def test_connection_settings_are_checked_and_secrets_not_shown(home):
     connections.add("notes", {"transport": "stdio", "command": "python", "args": "server.py --x", "env": {"TOKEN": "s3cret"}})
 
     listed = connections.listing()
-    assert listed == [{"name": "notes", "transport": "stdio", "command": "python", "args": ["server.py", "--x"], "env": ["TOKEN"]}]
+    assert listed == [{"name": "notes", "label": "notes", "transport": "stdio", "command": "python", "args": ["server.py", "--x"], "env": ["TOKEN"]}]
     assert "s3cret" not in json.dumps(listed)
     assert connections.remove("notes") is True and connections.listing() == []
 
@@ -176,7 +176,7 @@ def test_connection_settings_are_checked_and_secrets_not_shown(home):
 @pytest.mark.asyncio
 async def test_a_real_user_server_loads_and_only_its_read_tool_runs_without_asking(home):
     from agentd.tools import connections
-    from agentd.tools.langchain_tools import SERVER_STATUS, mcp_tools_session
+    from agentd.tools.connected import STATUS, close_all, connected_tools
 
     script = home / "notes_server.py"
     script.write_text(SERVER, encoding="utf-8")
@@ -184,15 +184,14 @@ async def test_a_real_user_server_loads_and_only_its_read_tool_runs_without_aski
     connections.add("broken", {"transport": "stdio", "command": "no-such-program-xyz"})
 
     events = []
-    async with mcp_tools_session() as tools:
-        names = {t.name for t in tools}
-        assert {"list_notes", "add_note", "github_search_repos"} <= names  # built-in tools still there
-        model = ToolModel(messages=iter([call("list_notes", 1), call("add_note", 2, text="milk"), AIMessage(content="ok")]))
-        agent = Agent(permissions=PermissionPolicy(), config=CONFIG, model_factory=lambda spec: model)
-        result = await agent.run("notes", connected_tools=tools,
-                                 gate=ActionGate(interactive=False, on_event=events.append))
-
-    assert SERVER_STATUS["notes"]["ok"] and not SERVER_STATUS["broken"]["ok"]  # one broken server does not stop the rest
+    tools = await connected_tools()
+    assert {t.name for t in tools} == {"notes_list_notes", "notes_add_note"}
+    model = ToolModel(messages=iter([call("notes_list_notes", 1), call("notes_add_note", 2, text="milk"), AIMessage(content="ok")]))
+    agent = Agent(permissions=PermissionPolicy(), config=CONFIG, model_factory=lambda spec: model)
+    result = await agent.run("notes", connected_tools=tools,
+                             gate=ActionGate(interactive=False, on_event=events.append))
+    assert STATUS["notes"]["ok"] and not STATUS["broken"]["ok"]  # one broken server does not stop the rest
+    await close_all()
     read, write = result["actions"]
     assert read["ok"] and "groceries" in read["preview"]
     assert write["ok"] is False and "declined" in write["preview"]  # writing needs a yes; nobody was there

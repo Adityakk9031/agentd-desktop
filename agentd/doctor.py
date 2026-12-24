@@ -6,7 +6,7 @@ from typing import List, Optional
 
 from agentd.models.client import message_text
 from agentd.models.config import ROLES, ModelConfigError, ModelSpec, ModelsConfig, load_models_config
-from agentd.models.factory import build_chat_model, build_embeddings
+from agentd.models.factory import build_chat_model
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 
@@ -33,9 +33,6 @@ def check_spec(role: str, spec: ModelSpec, ping: bool = False) -> Check:
         note = "ready" if info else "unknown provider to doctor; may still work via LangChain"
         return Check(role, spec.id, OK if info else WARN, note)
     try:
-        if role == "embeddings":
-            vector = build_embeddings(spec).embed_query("ping")
-            return Check(role, spec.id, OK, f"answered ({len(vector)} dimensions)")
         reply = build_chat_model(spec).invoke("Reply with the single word: pong")
         return Check(role, spec.id, OK, f"answered: {message_text(reply).strip()[:40]!r}")
     except ModelConfigError as exc:
@@ -50,11 +47,9 @@ def run_checks(config: Optional[ModelsConfig] = None, ping: bool = False) -> Lis
     for role in ROLES:
         chain = config.chain(role)
         if not chain:
-            status = WARN if role in ("verifier", "embeddings") else FAIL
-            hint = {
-                "verifier": "AI checking off; local checks only",
-                "embeddings": "memory disabled",
-            }.get(role, "nothing configured; set AGENTD_MODEL_DEFAULT or run `agentd init`")
+            status = WARN if role == "verifier" else FAIL
+            hint = ("\"Approve routine actions\" will ask you about everything" if role == "verifier"
+                    else "nothing configured; set AGENTD_MODEL_DEFAULT or run `agentd init`")
             checks.append(Check(role, "-", status, hint))
             continue
         seen = set()

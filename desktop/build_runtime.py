@@ -17,7 +17,7 @@ WORK = HERE / "build" / "pyinstaller"
 
 # Imported by name at run time (model providers, server, tools), so PyInstaller must be told
 COLLECT = [
-    "agentd", "uvicorn", "fastapi", "langchain.chat_models", "langchain.embeddings", "langchain.agents",
+    "agentd", "uvicorn", "fastapi", "langchain.chat_models", "langchain.agents",
     "langchain_core", "langgraph", "langchain_mcp_adapters", "mcp.client", "mcp.server", "mcp.shared",
     "langchain_openai", "langchain_xai", "langchain_google_genai", "langchain_anthropic", "keyring",
 ]  # not all of "mcp" or "langchain": their optional command-line parts need packages we do not ship
@@ -60,7 +60,7 @@ def main() -> int:
 
     args = [sys.executable, "-m", "PyInstaller", str(HERE / "runtime_entry.py"), "--name", "agentd", "--noconfirm",
             "--console", "--distpath", str(WORK / "dist"), "--workpath", str(WORK / "work"), "--specpath", str(WORK),
-            "--collect-data", "agentd", "--hidden-import", "agentd.server.app", "--hidden-import", "agentd.tools.mcp_server"]
+            "--collect-data", "agentd", "--hidden-import", "agentd.server.app"]
     for package in COLLECT + [p for p in OPTIONAL if importlib.util.find_spec(p)]:
         args += ["--collect-submodules", package]
     for package in ("playwright", "uiautomation", "certifi", "tiktoken", "onnx_asr"):

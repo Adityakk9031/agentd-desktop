@@ -25,12 +25,12 @@ class AskingService:
         self.tasks.append(task)
         self.gates.append(gate)
         allowed = await gate.request("write", "Create file notes.txt", "hello")
-        return {"final_answer": "written" if allowed else "not written", "verification": {}}
+        return {"final_answer": "written" if allowed else "not written"}
 
 
 @pytest.fixture
 def manager():
-    return ChannelManager(AskingService(), approval_queue=None)
+    return ChannelManager(AskingService())
 
 
 async def until(check):

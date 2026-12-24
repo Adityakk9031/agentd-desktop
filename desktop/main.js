@@ -486,7 +486,7 @@ async function smoke(window, origin, token) {
     await window.webContents.executeJavaScript(`(async () => {
       const p = document.getElementById("chat-provider");
       for (let i = 0; i < 150 && p.dataset.ready !== "1"; i++) await new Promise((r) => setTimeout(r, 300));
-      for (let i = 0; i < 80 && location.hash === "#tools" && !document.querySelector(".tool-group"); i++) await new Promise((r) => setTimeout(r, 300));
+      for (let i = 0; i < 80 && location.hash === "#tools" && !document.querySelector("#app-choices button"); i++) await new Promise((r) => setTimeout(r, 300));
       await new Promise((r) => setTimeout(r, 900));
     })()`);
     fs.writeFileSync(path.join(app.getPath("temp"), `agentd-ui-${name}.png`), (await window.webContents.capturePage()).toPNG());

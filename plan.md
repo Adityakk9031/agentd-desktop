@@ -1038,3 +1038,31 @@ A pause of up to 1.3 s does not end a task, a steady fan does not keep it waitin
 softer words count, and the model is woken when the microphone is clicked.
 Tried with the real microphone and speakers of the laptop. Speech so soft that it is
 below the room's noise cannot be read with any microphone setting; it says so.
+
+## 24. Tools: apps that stay connected, and the old project's code removed (2026-12-24)
+
+The Tools page showed 13 tools of the project agentd grew out of (weather, news,
+GitHub, Slack, Discord readers), which nobody asked for and which needed keys of
+their own. Removed with everything else of that project: its tool server, the
+approval queue and its always empty page, the "Checked 90%" badge (a fixed number,
+not a check), vector-memory settings, old start scripts and settings.
+
+How others do it (Claude, ChatGPT, OpenClaw, Goose, Hermes Agent, OpenMausBot,
+dusk bot; code and issue lists read again): an app is connected once, by signing in
+on its own site, and stays connected; what reads runs, what changes asks.
+
+- **One click**: nine apps that accept sign-in from any program, checked against the
+  live servers. Gmail, Google Calendar, GitHub and Slack need a client registered by
+  hand, so they come through Zapier, where OpenMausBot and dusk bot run a broker.
+- **Kept connected**: one connection per app for as long as agentd runs, checked and
+  restarted when it dies; before, one was started for every message. Tokens are in
+  the keychain in pieces (Goose #12905: Windows refuses long ones), renewed without a
+  browser, and one connection per app means no two renewals at once (Goose #11021).
+- **Offered in the chat** when a task needs an app (OpenClaw, Goose).
+- **Per action**: on its own, asks first, off (OpenClaw, Hermes Agent). Money always asks.
+- **Many tools cost tokens in every message**: above 24 they become two, find and use.
+- **"Every morning at 8…"** said in the chat becomes an automation (dusk bot).
+
+Tested against a real sign-in server on this computer: first sign-in, restart, expiry,
+revoked, refused, and a stranger calling the return address. Not tried with a real
+account at the listed apps.

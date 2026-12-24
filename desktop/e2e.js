@@ -97,7 +97,7 @@ module.exports = `(async () => {
   await attempt("agents", async () => {
     location.hash = "#agents"; await wait(500);
     const chip = !$("mode-chip").hidden;
-    send("Use one agent per city: get the current weather in Bangalore and in Delhi with the weather tool, then compare them in two lines.");
+    send("Use two agents: one works out 17 * 23, the other works out 19 * 21. Then say in two lines which is larger.");
     let rowsWhileRunning = 0, sawWorking = false, headings = new Set();
     const done = await waitFor(() => {
       const board = document.querySelector("#messages .msg.agent:last-child .board");
@@ -151,15 +151,12 @@ module.exports = `(async () => {
 
   await attempt("tools", async () => {
     location.hash = "#tools";
-    if (!(await waitFor(() => document.querySelector(".tool-group"), 30000))) throw new Error("tools did not load");
-    const groups = document.querySelectorAll(".tool-group").length, rows = document.querySelectorAll("#tools .tool-row").length;
-    $("tool-search").value = "weather"; $("tool-search").dispatchEvent(new Event("input"));
-    return { summary: $("tools-summary").textContent, groups, rows, rowsAfterSearch: document.querySelectorAll("#tools .tool-row").length };
-  });
-
-  await attempt("approvals", async () => {
-    location.hash = "#approvals"; await wait(1500);
-    return { shows: $("approvals").textContent.slice(0, 80) };
+    if (!(await waitFor(() => $("app-choices").children.length && $("connections").children.length, 30000))) throw new Error("the page did not load");
+    $("app-add").click(); await wait(300);
+    const open = $("app-dialog").open, apps = [...$("app-choices").querySelectorAll("strong")].map((x) => x.textContent);
+    $("app-close").click();
+    return { open, closed: !$("app-dialog").open, apps, abilities: document.querySelectorAll(".abilities > div").length,
+             yours: $("connections").textContent.slice(0, 120), phone: [...document.querySelectorAll("#chat-apps .label")].map((x) => x.textContent) };
   });
 
   return JSON.stringify(report);

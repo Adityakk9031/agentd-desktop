@@ -32,10 +32,6 @@
     <div id="recents" class="recents"></div>
 
     <nav class="more">
-      <button class="nav-item" data-view="approvals">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.5 3.5L15 6.5"/></svg> Approvals
-        <span id="approval-count" class="count" hidden></span>
-      </button>
       <button class="nav-item" data-view="logins">
         <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="9" width="11" height="7.5" rx="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9"/></svg> Website passwords
       </button>
@@ -208,50 +204,29 @@
       </div>
     </section>
 
-    <section id="view-approvals" class="view">
-      <div class="page">
-        <header class="page-head"><div><h2>Approvals</h2><p class="muted">Results and actions waiting for your decision.</p></div></header>
-        <div id="approvals" class="list inner"></div>
-      </div>
-    </section>
-
     <section id="view-tools" class="view">
       <div class="page">
-        <header class="page-head">
-          <div><h2>Tools</h2><p class="muted" id="tools-summary">What the agent can use, and whether it must ask first.</p></div>
-          <input id="tool-search" class="search" type="search" placeholder="Search tools">
-        </header>
-        <form id="connection-form" class="card form">
-          <div class="title">Connect another tool (MCP server)</div>
-          <p class="muted">Any program that speaks MCP can lend the agent its tools: notes apps, calendars, databases, design tools and more. Tools that only read run on their own; anything that changes something asks you first.</p>
-          <div class="fields one">
-            <div class="row">
-              <label>Name <input id="conn-name" type="text" placeholder="e.g. notion" autocomplete="off" spellcheck="false" required></label>
-              <label>How it runs
-                <select id="conn-transport">
-                  <option value="stdio">A program on this computer</option>
-                  <option value="http">A web address</option>
-                </select>
-              </label>
-            </div>
-            <label id="conn-command-field">Command <input id="conn-command" type="text" placeholder="e.g. npx -y @notionhq/notion-mcp-server" autocomplete="off" spellcheck="false"></label>
-            <label id="conn-url-field" hidden>Address <input id="conn-url" type="text" placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false"></label>
-            <label>Secret settings <span class="muted">(optional, one per line: NAME=value; kept on this computer and never shown again)</span>
-              <textarea id="conn-secrets" rows="2" placeholder="NOTION_TOKEN=..." spellcheck="false"></textarea>
-            </label>
-          </div>
-          <div class="actions">
-            <button class="btn" type="submit">Connect</button>
-            <span id="conn-error" class="note"></span>
-          </div>
-        </form>
-        <div id="connections" class="list inner"></div>
-        <div class="card form">
-          <div class="title">Chat apps</div>
-          <p class="muted">Give agentd tasks from your phone through your own bot. A bot obeys only the accounts you link here, and ignores everyone else.</p>
-          <div id="chat-apps"></div>
+        <header class="page-head"><div><h2>Tools</h2><p class="muted">What agentd can do on this computer, and the apps you let it use.</p></div></header>
+
+        <h3 class="part">Always ready</h3>
+        <div class="abilities">
+          <div><strong>Files</strong><span>Find, read, write and tidy</span></div>
+          <div><strong>Apps</strong><span>Open, click and type in them</span></div>
+          <div><strong>Browser</strong><span>Open sites and use them</span></div>
+          <div><strong>Web search</strong><span>Look things up</span></div>
+          <div><strong>Commands</strong><span>Install and run programs</span></div>
+          <div><strong>Memory</strong><span>Remember what you tell it</span></div>
         </div>
-        <div id="tools" class="list inner"></div>
+
+        <div class="part-head">
+          <div><h3 class="part">Your apps</h3><p class="muted">Sign in once and they stay connected. agentd can look things up there, and asks you before it changes anything.</p></div>
+          <button id="app-add" class="btn" type="button">Add an app</button>
+        </div>
+        <div id="connections" class="card rows"></div>
+
+        <h3 class="part">Use it from your phone</h3>
+        <p class="muted">Send agentd tasks through your own bot. It obeys only the accounts you link.</p>
+        <div id="chat-apps" class="card rows"></div>
       </div>
     </section>
 
@@ -268,6 +243,28 @@
         <button id="key-ok" class="btn" type="submit">OK</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="app-dialog">
+    <h2>Add an app</h2>
+    <p class="muted">Your browser opens the app's own sign-in page. agentd never sees your password.</p>
+    <div id="app-choices" class="app-choices"></div>
+    <details id="custom-app">
+      <summary>Another app (advanced)</summary>
+      <form id="connection-form" class="form">
+        <p class="muted">Any MCP server works: a web address, or a program on this computer.</p>
+        <div class="fields one">
+          <label>Name <input id="conn-name" type="text" placeholder="e.g. calendar" autocomplete="off" spellcheck="false" required></label>
+          <label>Address or command <input id="conn-target" type="text" placeholder="https://example.com/mcp  or  npx -y some-mcp-server" autocomplete="off" spellcheck="false" required></label>
+          <label>Secrets <span class="muted">(optional, one per line: NAME=value)</span>
+            <textarea id="conn-secrets" rows="2" spellcheck="false"></textarea>
+          </label>
+        </div>
+        <p id="conn-error" class="note"></p>
+        <button class="btn" type="submit">Add</button>
+      </form>
+    </details>
+    <div class="actions end"><button id="app-close" class="btn secondary" type="button">Close</button></div>
   </dialog>
 
   <dialog id="voice-dialog">

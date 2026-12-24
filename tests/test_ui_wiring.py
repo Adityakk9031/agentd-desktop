@@ -61,7 +61,7 @@ def test_every_view_the_menu_opens_exists():
 
 def _server_routes():
     routes = set()
-    for method, path in re.findall(r'@app\.(get|post|patch|delete)\("([^"]+)"', SERVER):
+    for method, path in re.findall(r'@app\.(get|post|put|patch|delete)\("([^"]+)"', SERVER):
         routes.add((method.upper(), re.sub(r"\{[^}]+\}", "{}", path)))
     return routes
 

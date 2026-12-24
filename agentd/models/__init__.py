@@ -2,7 +2,6 @@
 
 from agentd.models.client import AllModelsFailed, LLMClient, NoModelConfigured
 from agentd.models.config import (
-    CHAT_ROLES,
     PROVIDERS,
     ROLES,
     ModelConfigError,
@@ -11,10 +10,10 @@ from agentd.models.config import (
     load_models_config,
     parse_spec,
 )
-from agentd.models.factory import MissingProviderPackage, build_chat_model, build_embeddings
+from agentd.models.factory import MissingProviderPackage, build_chat_model
 
 __all__ = [
-    "AllModelsFailed", "LLMClient", "NoModelConfigured", "CHAT_ROLES", "PROVIDERS", "ROLES",
+    "AllModelsFailed", "LLMClient", "NoModelConfigured", "PROVIDERS", "ROLES",
     "ModelConfigError", "ModelsConfig", "ModelSpec", "load_models_config", "parse_spec",
-    "MissingProviderPackage", "build_chat_model", "build_embeddings",
+    "MissingProviderPackage", "build_chat_model",
 ]

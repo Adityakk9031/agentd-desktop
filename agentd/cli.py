@@ -4,7 +4,6 @@
     agentd doctor [--ping]   check that each configured model will work
     agentd chat "task"       run one task end to end and print the answer
     agentd serve             run the HTTP API (localhost by default)
-    agentd mcp               run the built-in tools as an MCP server (stdio)
     agentd wake              listen for "Hey agentd" (used by the desktop app)
     agentd version
 """
@@ -30,13 +29,8 @@ models:
       - google_genai:gemini-3.5-flash   # needs GOOGLE_API_KEY or GEMINI_API_KEY
       - ollama:llama3.1                 # free, runs on this computer (ollama.com)
 
-  # planner:  anthropic:claude-sonnet-5-5   # a stronger model just for planning
-  # verifier: openai:gpt-5.4-mini
-
-  # Memory. Must match the dimension of your vector index.
-  # embeddings:
-  #   model: openai:text-embedding-3-small
-  #   dimensions: 768
+  # planner:  anthropic:claude-sonnet-5-6   # splits work between the agents of a team
+  # verifier: openai:gpt-5.4-mini           # approves routine actions, if you choose that
 
 # Connection settings per provider (optional).
 # providers:
@@ -59,13 +53,6 @@ def _wake(args: argparse.Namespace) -> int:
     from agentd.wake import main as wake
 
     return wake(args.wav)
-
-
-def _mcp(_: argparse.Namespace) -> int:
-    from agentd.tools.mcp_server import mcp
-
-    mcp.run(transport="stdio")
-    return 0
 
 
 def _init(args: argparse.Namespace) -> int:
@@ -103,7 +90,7 @@ def _chat(args: argparse.Namespace) -> int:
 
     task = " ".join(args.task).strip()
     if not task:
-        print("Give a task, e.g.: agentd chat \"What is the weather in Tokyo?\"")
+        print("Give a task, e.g.: agentd chat \"What is taking up space in my Downloads folder?\"")
         return 2
     from agentd.safety.gate import ActionGate
 
@@ -138,9 +125,7 @@ def _chat(args: argparse.Namespace) -> int:
         tools = ", ".join(dict.fromkeys(agent["tools_used"])) or "no tools"
         print(f"[{agent['name']} / {agent['role']}] {state} ({tools})")
     print(format_task_reply(task, result))
-    if result.get("needs_review"):
-        print("\n(Held for review: below the confidence threshold or blocked by a permission rule.)")
-    return 0
+    return 1 if result.get("failed") else 0
 
 
 def main(argv=None) -> int:
@@ -185,9 +170,6 @@ def main(argv=None) -> int:
     serve.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
     serve.add_argument("--reload", action="store_true", help="Auto-reload on code changes")
     serve.set_defaults(func=_serve)
-
-    mcp = sub.add_parser("mcp", help="Run the built-in tools as an MCP server over stdio")
-    mcp.set_defaults(func=_mcp)
 
     wake = sub.add_parser("wake", help="Listen for \"Hey agentd\" and report it (used by the desktop app)")
     wake.add_argument("--wav", default="", help="Listen to a recording (16 kHz mono) instead of the microphone")

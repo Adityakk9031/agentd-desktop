@@ -7,7 +7,7 @@ Env vars:
 
 Either way only people linked in the app are obeyed (see linking.py).
 
-Inbound chat messages become tasks; replies carry the verification badge.
+Inbound chat messages become tasks; the agent's questions arrive with buttons.
 Below-threshold results arrive as inline-keyboard Approve/Reject cards.
 """
 

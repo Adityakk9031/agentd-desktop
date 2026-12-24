@@ -10,7 +10,7 @@ Env vars:
 
 Either way only people linked in the app are obeyed (see linking.py).
 
-Inbound messages become tasks; replies carry the verification badge.
+Inbound messages become tasks; the agent's questions arrive with buttons.
 Below-threshold results arrive as Block Kit Approve/Reject buttons.
 """
 

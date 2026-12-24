@@ -13,7 +13,6 @@ from agentd.channels.base import (  # noqa: F401
     ChannelManager,
     MessagingChannel,
     format_approval_card,
-    format_score_badge,
     format_task_reply,
 )
 
@@ -27,9 +26,9 @@ _CHANNELS = (
 )
 
 
-def build_channel_manager(workflow_service, approval_queue) -> ChannelManager:
+def build_channel_manager(workflow_service) -> ChannelManager:
     """Register every configured channel; skip the rest silently."""
-    manager = ChannelManager(workflow_service, approval_queue)
+    manager = ChannelManager(workflow_service)
     for env_var, module_name, class_name in _CHANNELS:
         if not os.getenv(env_var):
             continue

@@ -1,5 +1,7 @@
 """Offline tests for team mode (supervisor -> tool-using agents -> lead)."""
 
+import sqlite3
+from contextlib import closing
 import json
 
 import pytest
@@ -75,8 +77,9 @@ async def test_agent_calls_a_tool_and_reports(audit_log):
     assert calls == [("repo_stars", "django")]
     assert result["final_answer"] == "django has 81000 stars."  # one agent: no lead call needed
     assert result["agents"][0]["tools_used"] == ["repo_stars"]
-    assert result["needs_review"] is False
-    assert audit_log.stats()["by_node"] == {"agent:Scout": 1}
+    assert result["failed"] is False and result["issues"] == []
+    with closing(sqlite3.connect(audit_log.db_path)) as conn:
+        assert conn.execute("SELECT node, value FROM audit_events").fetchall() == [("agent:Scout", "repo_stars")]
 
 
 @pytest.mark.asyncio
@@ -94,7 +97,7 @@ async def test_two_agents_are_combined_by_the_lead():
 
     assert result["final_answer"] == "Combined A and B"
     assert [a["output"] for a in result["agents"]] == ["Report A", "Report B"]
-    assert len(result["plan"]["steps"]) == 2 and all(r["success"] for r in result["executor_results"])
+    assert all(a["success"] for a in result["agents"])
 
 
 @pytest.mark.asyncio
@@ -119,7 +122,6 @@ async def test_agents_never_receive_tools_that_need_approval():
 
     assert "repo_delete" not in handed_over and "repo_stars" in handed_over
     assert calls == []
-    assert result["verification"]["verifier_metadata"]["held_tools"] == ["repo_delete"]
 
 
 @pytest.mark.asyncio
@@ -142,7 +144,7 @@ async def test_agent_falls_back_to_the_next_model():
 
 
 @pytest.mark.asyncio
-async def test_all_agents_failing_goes_to_review():
+async def test_all_agents_failing_is_said_plainly():
     def factory(spec):
         raise RuntimeError("provider down")
 
@@ -154,9 +156,9 @@ async def test_all_agents_failing_goes_to_review():
 
     result = await team.run("Job")
 
-    assert result["needs_review"] is True
+    assert result["failed"] is True
     assert "provider down" in result["final_answer"]
-    assert result["verification"]["issues"]
+    assert result["issues"]
 
 
 @pytest.mark.asyncio
