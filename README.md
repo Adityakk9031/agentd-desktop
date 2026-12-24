@@ -13,6 +13,7 @@ A desktop app for Windows, and a command line and local API wherever Python runs
 | | |
 | --- | --- |
 | **Work on your computer** | List, read, search, create and edit files; run commands; open files and apps. |
+| **Work with documents** | Read PDF, Word, Excel and PowerPoint files, and make and edit Word and Excel files, with working formulas. No Office needed. See [Documents](#documents). |
 | **Use any desktop app** | Notepad, Excel, Paint, Settings, any Windows program. It reads the window as a list of buttons and boxes and clicks and types like a person. For apps with nothing to read (canvases, games, remote desktops) it works from screenshots with a position grid, and can zoom in before small clicks. An orange frame shows which window it is using. |
 | **Talk to it from any app** | Press **Ctrl + Shift + Space** and a small bar opens over whatever you are doing. Speak or type. Your speech is turned into text on your own computer, and answers can be read aloud. |
 | **Go hands-free** | Say **“Hey agentd, open YouTube”** and the bar opens by itself, does it and answers aloud. Its questions are spoken too: answer “allow it” or “deny”. Windows only, and off until you turn it on. |
@@ -25,7 +26,7 @@ A desktop app for Windows, and a command line and local API wherever Python runs
 | **Sign in without seeing passwords** | Save a website's login once under **Website passwords**. The agent can sign in with it but never sees it, and only on that website. |
 | **Work as a team** | **Agents** mode: a supervisor splits the task, several agents work at the same time, and a lead writes the answer. You watch each one live. |
 | **Run on a schedule** | **Automations** run a task every day, on weekdays, or every few minutes or hours, with one agent or a team, each with its own model and effort. Or just say it in the chat: "every weekday at 8, give me a short tech news summary". |
-| **Remember you** | It keeps notes about you, and before each task it looks up the notes and past conversations that match. Ask it to search or forget. Anything that looks like a password or key is never saved. |
+| **Remember you** | It keeps notes about you, and before each task it looks up the notes and past conversations that match. Ask it to search or forget; forgetting also deletes the saved conversations that mention it. It works in Hindi too. Anything that looks like a password or key is never saved. |
 | **Learn your tasks** | **Skills** are instruction files (`SKILL.md`) the agent loads when a task fits. After a task with several steps, press **Save as skill** and it writes one from what it really did. Included: online shopping, web research, desktop apps. |
 | **Keep its place in long tasks** | Every step is kept in a task journal (files, browser, desktop, services, and what each touched), so follow-ups know what was done. In long tasks old results are cleared to save space, and facts it needs are kept as task notes. |
 | **Use your apps** | Connect Notion, Canva, Todoist, Dropbox, Airtable, ClickUp, Linear or Jira by signing in once in your browser; Gmail, Google Calendar and more work through a Zapier account. Any other [MCP](https://modelcontextprotocol.io) server can be added too. See [Connecting apps](#connecting-apps). |
@@ -56,6 +57,21 @@ Measured with two computer voices, it heard 83 of 96 wake phrases, among them fa
 ### Limits
 
 agentd starts when you finish a sentence, and it works from the window's controls and still pictures, not live video.
+
+## Documents
+
+Ask in plain words: "summarise this PDF", "make an Excel file of my expenses with a total", "write a leave application as a Word file", "change the food cost in budget.xlsx to 7000".
+
+| | Read | Make | Edit |
+| --- | --- | --- | --- |
+| PDF | Yes | No | No |
+| Word (`.docx`) | Yes | Yes | Yes |
+| Excel (`.xlsx`) | Yes | Yes, with formulas | Yes |
+| PowerPoint (`.pptx`) | Yes | No | No |
+
+- Making or editing a file asks you first, and shows what will be written.
+- A scanned PDF holds only pictures of text, so agentd says so instead of guessing. Files with a password, and the old `.doc`, `.xls` and `.ppt` types, cannot be read.
+- An Excel file with charts or pictures is not edited directly, because they would be lost.
 
 ## Connecting apps
 
@@ -197,6 +213,7 @@ The rules below are enforced in code, outside the model, so the AI cannot forget
 - **Approve routine actions** only lets the second AI check approve actions that stay on your computer (files, commands, opening things, desktop apps), and only when it clearly says yes. Anything else, or any error, still asks you. Sign-ins, connected apps, payments and hand-overs are never left to it.
 - **Always ask** for anything that pays, orders or subscribes, for that one click only, and before connecting an app or setting up an automation from the chat. A spoken yes is not enough.
 - **Closing is never forced.** Windows are closed as their X button does, so an app can still ask about unsaved work.
+- **You see what Windows asks.** When a program asks something like "milk.txt already exists. Do you want to replace it?", the approval card shows that question, not only "Click Yes".
 - **Off limits in every mode:**
   - files that hold keys and passwords (`.env`, `.ssh`, browser password stores)
   - system folders
@@ -252,7 +269,7 @@ Layout:
 ```
 agentd/
   runtime/    the agent loop, agent teams, skills, recall, task journal, corrections
-  computer/   file, command, web, browser and desktop-app tools, instant commands, hard safety rules
+  computer/   file, command, web, browser and desktop-app tools, documents, instant commands, hard safety rules
   safety/     approval gate and reviewer, permissions, keys, login vault, look-alike sites, audit log
   models/     model choice, providers, fallbacks, effort
   tools/      connected apps: which ones, signing in, and using their tools
@@ -283,7 +300,7 @@ The design borrows ideas from other open-source projects. The code is our own, e
 - [AnyDive](https://github.com/jd-opensource/AnyDive), [localdive](https://github.com/EschatiaLabs/localdive) and [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) (Apache-2.0), and [Doppio](https://github.com/bigai-nlco/Doppio) (MIT): correcting a running task and talking over spoken answers.
 - "Following the Agent" (Agentrail Research, 2026): the task journal and look-alike warnings.
 
-Desktop control uses [uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) (Apache-2.0). Speech uses OpenAI's Whisper (MIT) through [onnx-asr](https://github.com/istupakov/onnx-asr) (MIT). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Desktop control uses [uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) (Apache-2.0). Documents use [pypdf](https://github.com/py-pdf/pypdf) (BSD-3-Clause), [openpyxl](https://foss.heptapod.net/openpyxl/openpyxl) and [python-docx](https://github.com/python-openxml/python-docx) (MIT). Speech uses OpenAI's Whisper (MIT) through [onnx-asr](https://github.com/istupakov/onnx-asr) (MIT). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## License
 
