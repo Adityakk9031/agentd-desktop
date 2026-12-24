@@ -41,6 +41,18 @@ def ensure_clean_env() -> None:
     sys.exit(subprocess.run([str(python), str(Path(__file__).resolve())]).returncode)
 
 
+def drop_unused(built: Path) -> None:
+    """sounddevice brings PortAudio for every system, and variants with Steinberg's ASIO, whose licence does not
+    suit this app and which agentd never uses. Only the plain one for this computer is shipped."""
+    import platform
+
+    wanted = {"win32": "libportaudioarm64.dll" if platform.machine() == "ARM64" else "libportaudio64bit.dll",
+              "darwin": "libportaudio.dylib"}.get(sys.platform)
+    for item in built.rglob("portaudio-binaries/libportaudio*"):
+        if item.name != wanted:
+            item.unlink()
+
+
 def main() -> int:
     import importlib.util
 
@@ -66,6 +78,7 @@ def main() -> int:
     for item in OUT.iterdir() if OUT.exists() else []:
         if item.name != "README.txt":
             shutil.rmtree(item) if item.is_dir() else item.unlink()
+    drop_unused(built)
     OUT.mkdir(exist_ok=True)
     for item in built.iterdir():
         target = OUT / item.name
