@@ -11,13 +11,14 @@ logger = logging.getLogger("agentd.services.workflow_service")
 class WorkflowService:
     """Opens the connected tools for each task and runs the agent (or a team) with them."""
 
-    async def run_agent(self, user_task: str, on_event=None, gate=None, history=None) -> Dict[str, Any]:
+    async def run_agent(self, user_task: str, on_event=None, gate=None, history=None, spoken=False) -> Dict[str, Any]:
         """Run a task with the tool-using agent (files, commands, browser, connected services)."""
         from agentd.runtime.agent import Agent
 
         logger.info(f"Starting agent for task: '{user_task}'")
         async with mcp_tools_session() as mcp_tools:
-            result = await Agent().run(user_task, list(mcp_tools), gate=gate, on_event=on_event, history=history)
+            result = await Agent().run(user_task, list(mcp_tools), gate=gate, on_event=on_event, history=history,
+                                       spoken=spoken)
         _keep(user_task, result)
         return result
 

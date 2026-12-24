@@ -967,3 +967,39 @@ not open to this.
   to listen on the whole network.
 - Still open by choice: `--host 0.0.0.0` without a token lets the local network
   in, and other programs on this computer can call the server.
+
+## 21. Hands-free voice, tabs and tidying up (2026-12-24)
+
+Second look at the Skydive alternatives, this time at how they do things. Read:
+Jiwa (MIT), Opensky (MIT), Doppio (MIT); by README, opendive (MIT) and DeskDive
+(MIT or Apache-2.0). Ideas only, no code copied.
+
+How they work: apps are opened from the Start menu or by links such as
+`spotify:`; windows are read through accessibility names, with pictures as the
+fallback; browser actions name one control or tab and are refused when it is
+ambiguous; plain commands skip the AI; risky steps wait for a yes; moving the
+mouse takes over. agentd already did most of this. Added now:
+
+- **"Hey agentd"** (`desktop/wake.js`, Windows only, off until turned on in Voice
+  or the tray menu). Windows' own recogniser listens on this computer; an unsure
+  match is checked by Whisper before anything opens. The command can be said in
+  the same breath. Answers and questions are then spoken, and it stops listening
+  after 30 seconds of quiet or on "go to sleep".
+- **Quicker voice**: speech to text starts during the pause at the end of a
+  sentence, and a complete simple command does not wait for the full pause.
+- **More instant commands**: close an app, window or tab, reopen a tab, search
+  YouTube/Google/Amazon and others. An app that is not installed opens as its website.
+- **Browser**: several tabs (`browser_tabs`), closing (`browser_close`), whether
+  a video is really playing, steps strictly one at a time, and a fresh start
+  after the user closes the window.
+- **`desktop_close`** closes one window as its X button does, never by force.
+- **Fixed**: hiding the bar while the microphone was still starting left the
+  microphone on behind the hidden bar.
+
+Measured on the 2-core i3 with synthetic voices: 10 of 10 wake phrases heard, no
+false wake in 18 other sentences (2 near-misses were stopped by the second check),
+about 1.4 s to turn a short phrase into text. Real voices, accents and noisy
+rooms are not measured.
+
+Still behind Skydive: live video, and acting while the user is still talking.
+That needs a live voice model (OpenAI Realtime or Gemini Live) on the user's key.

@@ -524,7 +524,7 @@ async function openVoice() {
   $("voice-speak").checked = store.get("agentd.voice.speak", false);
   note("voice-status", "muted", "");
   $("voice-dialog").showModal();
-  try { showVoice(await api("/api/voice")); }
+  try { showVoice(await api("/api/voice")); await showHandsFree(); }
   catch (error) { note("voice-status", "fail", error.message); }
 }
 function showVoice(status) {
@@ -536,6 +536,29 @@ function showVoice(status) {
   else if (chosen.ready) note("voice-status", "ok", "Voice is on. Click the microphone and speak.");
 }
 $("voice-open").addEventListener("click", openVoice);
+const shellApp = window.agentdApp;  // only in the desktop app on Windows
+async function showHandsFree() {
+  const state = shellApp ? await shellApp.handsFree() : { possible: false };
+  for (const id of ["hands-free-row", "hands-free-note"]) $(id).hidden = !state.possible;
+  $("hands-free").checked = Boolean(state.on);
+  if (state.error) note("voice-status", "fail", state.error);
+}
+$("hands-free").addEventListener("change", async () => {
+  const wanted = $("hands-free").checked;
+  $("hands-free").disabled = true;
+  try {
+    if (wanted && !(await api("/api/voice")).ready) {
+      $("hands-free").checked = false;
+      note("voice-status", "fail", "Turn voice on first, then choose this.");
+      return;
+    }
+    note("voice-status", "muted", wanted ? "Starting…" : "");
+    const state = await shellApp.setHandsFree(wanted);
+    $("hands-free").checked = state.on;
+    note("voice-status", state.error ? "fail" : "ok", state.error || (state.on ? "Say “Hey agentd” any time." : ""));
+  } catch (error) { note("voice-status", "fail", error.message); }
+  finally { $("hands-free").disabled = false; }
+});
 $("voice-close").addEventListener("click", () => $("voice-dialog").close());
 $("voice-model").addEventListener("change", async () => {
   const model = $("voice-model").value;

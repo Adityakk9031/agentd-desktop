@@ -122,3 +122,60 @@ async def test_wait_for_user_hands_over_and_resumes(page):
     asyncio.create_task(answer(gate, "once"))
     result = await tools(gate)["wait_for_user"].ainvoke({"what_to_do": "sign in to the shop"})
     assert result.startswith("The user says it is done") and "Test Shop" in result
+
+
+@pytest.mark.asyncio
+async def test_tabs_can_be_opened_switched_and_closed(page):
+    t = tools(ActionGate())
+    second = await browser.session().new_tab()
+    await second.set_content("<title>Second</title><h1>Two</h1>")
+    listing = await t["browser_tabs"].ainvoke({"action": "list"})
+    assert "1. Test Shop" in listing and "2. Second (this one)" in listing
+    assert "Running shoes" in await t["browser_tabs"].ainvoke({"action": "switch", "tab": 1})
+    assert "Page: Test Shop" in await t["browser_read"].ainvoke({})  # it stays there
+    assert "There is no tab 7" in await t["browser_tabs"].ainvoke({"action": "close", "tab": 7})
+    assert "BLOCKED" in await t["browser_tabs"].ainvoke({"action": "new", "url": "http://127.0.0.1/"})
+    while len(browser.session().tabs()) > 2:
+        await browser.session().tabs()[-1].close()
+    assert "Second" not in await t["browser_tabs"].ainvoke({"action": "close", "tab": 2})
+    assert "Page: Test Shop" in await t["browser_read"].ainvoke({})
+
+
+@pytest.mark.asyncio
+async def test_the_browser_closes_and_starts_again(page):
+    t = tools(ActionGate())
+    assert await t["browser_close"].ainvoke({}) == "Closed the browser window."
+    assert await t["browser_close"].ainvoke({}) == "The browser is not open."
+    assert "ERROR" not in await t["browser_read"].ainvoke({})
+    await browser.session()._context.close()  # the user closes the window
+    assert "ERROR" not in await t["browser_read"].ainvoke({})
+
+
+@pytest.mark.asyncio
+async def test_steps_asked_for_at_once_run_one_after_another(page):
+    running, most = 0, 0
+    real = browser._describe
+
+    async def slow(p):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.05)
+        running -= 1
+        return await real(p)
+
+    browser._describe = slow
+    try:
+        t = tools(ActionGate())
+        await asyncio.gather(*(t["browser_read"].ainvoke({}) for _ in range(3)))
+    finally:
+        browser._describe = real
+    assert most == 1
+
+
+@pytest.mark.asyncio
+async def test_the_agent_is_told_whether_something_plays(page):
+    assert "Player:" not in await tools(ActionGate())["browser_read"].ainvoke({})
+    await page.evaluate("""() => { const v = document.createElement('video'); document.body.append(v);
+      for (const [k, x] of Object.entries({readyState: 4, duration: 125, currentTime: 61, paused: false})) Object.defineProperty(v, k, {value: x}); }""")
+    assert "Player: playing at 1:01 of 2:05" in await tools(ActionGate())["browser_read"].ainvoke({})

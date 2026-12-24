@@ -58,6 +58,15 @@ with the time it happened (the audit log keeps every approval).
 - [ ] Close the window → agentd stays in the tray and Ctrl+Shift+Space still
       works. Right-click the icon → Quit ends it.
 - [ ] Try your own accent, and Hindi with the "small" model.
+- [ ] Voice → tick "Listen for “Hey agentd”". With another app in front, say
+      "Hey agentd, open YouTube" ("agent dee") → the bar opens by itself, does it
+      and answers aloud. Then say "close this tab".
+- [ ] Say "Hey agentd", wait for the sound, then ask for something that needs a
+      yes → it asks aloud. Answer "allow it" or "deny".
+- [ ] Say "go to sleep", or stay quiet for 30 seconds → the bar goes away. Talk
+      or play a video for a while → it should not wake by itself.
+- [ ] Ask for a few pages in tabs, then "close the browser" → only the agent's
+      own browser window closes.
 
 ## 5. Browser
 - [ ] "Search for the price of a Raspberry Pi 5 and give me three shops" →

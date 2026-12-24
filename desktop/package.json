@@ -21,7 +21,7 @@
     "appId": "dev.agentd.desktop",
     "productName": "agentd",
     "directories": { "output": "dist" },
-    "files": ["main.js", "bar-preload.js", "loading.html", "icon.png", "tray.png", "package.json"],
+    "files": ["main.js", "bar-preload.js", "app-preload.js", "wake.js", "loading.html", "icon.png", "tray.png", "package.json"],
     "extraResources": [
       { "from": "runtime", "to": "runtime", "filter": ["**/*"] }
     ],

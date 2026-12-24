@@ -284,3 +284,6 @@ dialog pre.notes:empty { display: none; }
 dialog .fields.one { display: grid; gap: 12px; margin-bottom: 14px; }
 dialog label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 dialog label.check input { width: auto; }
+#voice-dialog .fields { grid-template-columns: minmax(0, 1fr); }  /* long choices must not widen the window */
+#voice-dialog .fields > * { min-width: 0; }
+#voice-dialog select { width: 100%; max-width: 100%; }

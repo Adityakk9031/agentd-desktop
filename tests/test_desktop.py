@@ -174,3 +174,31 @@ def test_the_installer_ships_what_desktop_control_needs():
     assert "uiautomation" in extra and "pillow" in extra and "psutil" in extra
     build = (Path(__file__).resolve().parent.parent / "desktop" / "build_runtime.py").read_text(encoding="utf-8")
     assert '"models,browser,desktop,channels,voice"' in build
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_window_is_closed_only_when_allowed_and_only_that_one(notepad):
+    _, name = notepad
+    gate = ActionGate(on_event=lambda e: None, interactive=False)  # nobody there to say yes
+    assert "declined" in await tools(gate)["desktop_close"].ainvoke({"window_title": name})
+    t = tools(ActionGate(mode="auto"))
+    assert "ERROR" in await t["desktop_close"].ainvoke({"window_title": "no window is called this"})
+    assert await t["desktop_close"].ainvoke({"window_title": name}) == f"Closed {name}."
+
+
+@windows_only
+def test_an_app_that_vanishes_while_closing_counts_as_closed(monkeypatch):
+    class Gone:
+        Name, NativeWindowHandle = "Private title - App", 42
+
+        def GetWindowPattern(self):
+            raise OSError("no subscribers")
+
+    monkeypatch.setattr(desktop, "_top_windows", lambda: [])
+    assert desktop._close_window(Gone(), "app") == "Closed app."
+    monkeypatch.setattr(desktop, "_top_windows", lambda: [Gone()])
+    monkeypatch.setattr(desktop.time, "sleep", lambda s: None)
+    with pytest.raises(OSError):
+        desktop._close_window(Gone(), "app")
+    desktop.worker().window = None

@@ -6,6 +6,9 @@ const Voice = (() => {
   const RATE = 16000;
   const BLOCK_MS = 32;
   const END_MS = 850;          // this much silence ends a sentence
+  const EARLY_MS = 320;        // after this much, speech to text already starts (Opensky, MIT, does this too)
+  const INSTANT_MS = 480;      // a complete simple command ("scroll down") does not wait for the rest
+  const EARLY_MAX_MS = 4000;   // only for short sentences, and once for each: a wasted try costs time
   const MIN_SPEECH_MS = 200;   // shorter sounds are clicks and coughs
   const MAX_MS = 45000;
 
@@ -13,6 +16,7 @@ const Voice = (() => {
   const ECHO_TAIL_MS = 700;    // its last words are still in the room for this long
 
   let mic = null;              // { stream, context, node }
+  let turn = 0;                // goes up with every stop, so a microphone that was still starting is let go
   let spoken = { text: "", ended: 0 };  // what agentd is saying, or said last
   const talking = () => window.speechSynthesis.speaking || Date.now() - spoken.ended < ECHO_TAIL_MS;
 
@@ -25,13 +29,49 @@ const Voice = (() => {
     const response = await fetch(`/api/voice/transcribe?language=${language}`, { method: "POST", headers, body: pcm.buffer });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Could not turn that into text.");
-    return data.text;
+    return data;                // { text, instant }: instant = a complete command that needs no AI
+  }
+
+  // The samples of a WAV file (16-bit) in base64, at the rate the speech model wants
+  function fromWav(base64) {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)), view = new DataView(bytes.buffer);
+    let at = 12, rate = RATE, channels = 1, sound = new Float32Array(0);
+    while (at + 8 <= bytes.length) {
+      const name = String.fromCharCode(...bytes.slice(at, at + 4)), size = Math.min(view.getUint32(at + 4, true), bytes.length - at - 8);
+      if (name === "fmt ") { channels = view.getUint16(at + 10, true); rate = view.getUint32(at + 12, true); }
+      if (name === "data") {
+        const count = Math.floor(size / 2 / channels), length = Math.floor(count * RATE / rate);
+        sound = new Float32Array(length);
+        for (let i = 0; i < length; i++) sound[i] = view.getInt16(at + 8 + Math.floor(i * rate / RATE) * 2 * channels, true) / 32768;
+      }
+      at += 8 + size + (size % 2);
+    }
+    return sound;
+  }
+
+  // "Hey agentd, open YouTube" -> { woken: true, rest: "open YouTube" }
+  const WAKE = /^\W*(?:hey|hi|hello|ok|okay|a|hay)?\W*agent[\s-]*(?:d|dee|di|de|t|tea|the)?\b[\s,.!?:-]*/i;
+  const GREETED = /^\W*(?:hey|hi|hello|ok|okay|hay)\W/i;
+  function afterWake(text) {
+    const wake = text.match(WAKE);
+    if (!wake) return { woken: false, rest: text.trim() };
+    const named = /agent[\s-]*(?:d|dee|di|de)\b|agent\s*,/i.test(wake[0]);  // "Hey agent, open..." is the same, heard less well
+    const rest = text.slice(wake[0].length).trim();
+    // "Hey agent" alone counts; "the agent said..." and "hey agent is waiting" do not
+    const woken = GREETED.test(text) && (named || !rest);
+    return { woken, rest: woken || (named && rest) ? rest : text.trim() };
   }
 
   // Splits a stream of blocks into sentences by loudness, following the room's own noise level.
   // While agentd itself talks, a long stretch of sound is handed over in pieces (cut = true).
-  function sentenceFinder(onSentence, onLevel, over = () => false) {
-    let overlap = false;
+  // onEarly may start on the text during the pause; it returns { text: Promise, instant }.
+  function sentenceFinder(onSentence, onLevel, over = () => false, onEarly = null) {
+    let overlap = false, early = null, tried = false;
+    const join = (said) => {
+      const samples = new Float32Array(said.length * said[0].length);
+      said.forEach((b, i) => samples.set(b, i * b.length));
+      return samples;
+    };
     let noise = 0.004, speaking = false, quiet = 0, loud = 0, blocks = [];
     const before = [];         // a little sound from before the first word, so its start is not cut off
     return (block) => {
@@ -51,15 +91,16 @@ const Voice = (() => {
         return;
       }
       blocks.push(block);
-      if (level > threshold) { loud += BLOCK_MS; quiet = 0; } else quiet += BLOCK_MS;
-      const cut = quiet < END_MS;
+      if (level > threshold) { loud += BLOCK_MS; quiet = 0; early = null; } else quiet += BLOCK_MS;  // went on talking: that text was not all
+      if (onEarly && !tried && !overlap && quiet >= EARLY_MS && loud >= MIN_SPEECH_MS && blocks.length * BLOCK_MS <= EARLY_MAX_MS) {
+        tried = true;
+        early = onEarly(join(blocks));
+      }
+      const cut = quiet < END_MS && !(early && early.instant && quiet >= INSTANT_MS);
       if (cut && blocks.length * BLOCK_MS < (overlap ? OVER_MS : MAX_MS)) return;
-      const said = blocks, enough = loud >= MIN_SPEECH_MS, during = overlap;
-      speaking = false; overlap = false; loud = 0; quiet = 0; blocks = [];
-      if (!enough) return;
-      const samples = new Float32Array(said.length * said[0].length);
-      said.forEach((b, i) => samples.set(b, i * b.length));
-      onSentence(samples, { during, cut });
+      const said = blocks, enough = loud >= MIN_SPEECH_MS, during = overlap, ready = early;
+      speaking = false; overlap = false; loud = 0; quiet = 0; blocks = []; early = null; tried = false;
+      if (enough) onSentence(join(said), ready ? { during, cut, early: ready } : { during, cut });
     };
   }
 
@@ -94,8 +135,10 @@ const Voice = (() => {
   // Talking over a spoken answer silences it, and what was said counts.
   async function listen({ onText, onLevel, onThinking, onError }) {
     stop();
+    const started = turn;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (started !== turn) { stream.getTracks().forEach((track) => track.stop()); return; }  // stopped while starting
     const context = new AudioContext({ sampleRate: RATE });
     const mine = { stream, context, node: null };
     mic = mine;
@@ -104,12 +147,16 @@ const Voice = (() => {
     mine.node = new AudioWorkletNode(context, "agentd-mic");
     let begun = "", timer = 0;  // the first piece of something said over a spoken answer
     const deliver = (text) => { clearTimeout(timer); begun = ""; if (mic === mine && text) onText(text); };
-    const feed = sentenceFinder(async (samples, { during, cut }) => {
+    const startEarly = (samples) => {
+      const early = { instant: false, text: transcribe(samples).then((d) => { early.instant = Boolean(d.instant); return d; }).catch(() => null) };
+      return early;
+    };
+    const feed = sentenceFinder(async (samples, { during, cut, early }) => {
       const saying = spoken.text;
       clearTimeout(timer);
       if (onThinking) onThinking(true);
       try {
-        const text = await transcribe(samples);
+        const { text } = (early && await early.text) || await transcribe(samples);
         if (mic !== mine) return;
         const said = during ? withoutEcho(text, saying) : text;
         if (during && said) hush();
@@ -120,7 +167,7 @@ const Voice = (() => {
         } else deliver(whole);
       } catch (error) { if (mic === mine && onError) onError(error); }
       finally { if (onThinking) onThinking(false); }
-    }, onLevel, talking);
+    }, onLevel, talking, startEarly);
     mine.node.port.onmessage = (event) => { if (mic === mine) feed(event.data); };
     context.createMediaStreamSource(stream).connect(mine.node);
   }
@@ -132,13 +179,14 @@ const Voice = (() => {
 
   function stop() {
     const old = mic;
+    turn += 1;
     mic = null;
     if (old) release(old);
   }
 
   // Reads an answer aloud with a voice installed on this computer (never an online one).
-  function speak(markdown) {
-    if (!store.get("agentd.voice.speak", false)) return;
+  function speak(markdown, always = false) {
+    if (!always && !store.get("agentd.voice.speak", false)) return;
     const text = markdown.replace(/```[\s\S]*?```/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/https?:\/\/\S+/g, "a link").replace(/[*_#`>|]/g, "").replace(/\s+/g, " ").trim();
     const short = text.length > 420 ? text.slice(0, 420).replace(/[^.!?।]*$/, "") || text.slice(0, 420) : text;
@@ -156,9 +204,27 @@ const Voice = (() => {
   }
   const hush = () => window.speechSynthesis.cancel();
 
+  // A short rising sound: "I am listening"
+  function chime() {
+    try {
+      const context = new AudioContext(), volume = context.createGain();
+      volume.gain.value = 0.06;
+      volume.connect(context.destination);
+      [620, 880].forEach((pitch, i) => {
+        const tone = context.createOscillator();
+        tone.frequency.value = pitch;
+        tone.connect(volume);
+        tone.start(context.currentTime + i * 0.09);
+        tone.stop(context.currentTime + i * 0.09 + 0.08);
+      });
+      setTimeout(() => context.close(), 500);
+    } catch { /* only a hint */ }
+  }
+
   const clean = (text) => text.toLowerCase().replace(/[.!,।]/g, "").trim();
   const isStop = (text) => /^(stop|stop it|stop that|cancel|cancel that|wait stop|ruko|ruk jao|bas)$/.test(clean(text));
   const isAllow = (text) => /^(allow|allow it|yes allow|allow once)$/.test(clean(text));
+  const isBye = (text) => /^(go to sleep|stop listening|that's all|thats all|that is all|bye|goodbye|bye bye|so jao|bas itna hi|thank you that's all)$/.test(clean(text));
   const isDeny = (text) => /^(deny|don't allow|do not allow|don't do it|deny it)$/.test(clean(text));
 
   // Downloads the speech model, reporting progress. Resolves when ready.
@@ -174,5 +240,6 @@ const Voice = (() => {
     }
   }
 
-  return { listen, stop, speak, hush, prepare, isStop, isAllow, isDeny, sentenceFinder, withoutEcho, get on() { return Boolean(mic); } };
+  return { listen, stop, speak, hush, chime, prepare, transcribe, fromWav, afterWake, isStop, isAllow, isDeny, isBye, sentenceFinder, withoutEcho,
+    get on() { return Boolean(mic); }, get talking() { return talking(); } };
 })();

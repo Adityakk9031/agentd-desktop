@@ -370,6 +370,35 @@ def _open_app(name: str, look: bool = True) -> str:
     return f"Opened {name}.\n\n" + _snapshot()
 
 
+def _close_window(window, called: str = "") -> str:
+    """Ask a window to close, as its X button does. Never forces it, so unsaved work is not lost."""
+    name, handle = called or window.Name, window.NativeWindowHandle  # titles can hold private things: use the words given
+    if worker().window is not None and worker().window.NativeWindowHandle == handle:
+        worker().window = None
+    problem: Optional[Exception] = None
+    try:
+        window.GetWindowPattern().Close()
+    except Exception as exc:  # some apps are gone before they have answered (Unigram)
+        problem = exc
+    for _ in range(12):
+        time.sleep(0.25)
+        if handle not in {w.NativeWindowHandle for w in _top_windows()}:
+            return f"Closed {name}."
+    worker().window = window
+    if problem is not None:
+        raise problem
+    return f"{name} is still open. It may be asking whether to save."
+
+
+def _find_window(title: str):
+    matches = [c for c in _top_windows() if title.lower() in (c.Name or "").lower() and not OWN_TITLES.search(c.Name or "")]
+    if len(matches) != 1:
+        raise ValueError(f"{len(matches) or 'No'} open windows have '{title}' in the title. Give the exact title of one: "
+                         + ", ".join((c.Name or "")[:60] for c in matches or _top_windows()))
+    _check_window(matches[0])
+    return matches[0]
+
+
 def _switch(title: str) -> str:
     matches = [c for c in _top_windows() if title.lower() in (c.Name or "").lower() and not OWN_TITLES.search(c.Name or "")]
     if not matches:
@@ -760,6 +789,14 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         """Bring an already open window to the front by (part of) its title, and show it."""
         return await w.run(_switch, window_title)
 
+    async def desktop_close(window_title: str) -> str:
+        """Close one open window by (part of) its title, like its X button. If it asks about unsaved work, ask the user what they want; never throw work away yourself."""
+        window = await w.run(_find_window, window_title)
+        if not await ask(f"Close the window {await w.run(lambda: window.Name)}"):
+            return "The user declined this action. Do not try it again; tell them what you wanted to do."
+        await hands_off()
+        return await w.run(_close_window, window, window_title)
+
     async def desktop_do(steps: List[DesktopStep]) -> str:
         """Do up to 10 steps in the current window in one go, using refs from the last desktop_read: click, type, keys, wait. All steps are checked first; if one fails, the rest do not run. Use it when you already know the next steps; steps that need something that only appears later belong in the next call."""
         steps = [s if isinstance(s, DesktopStep) else DesktopStep(**s) for s in steps]
@@ -837,7 +874,7 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         done = await framed(_drag, x1, y1, x2, y2)
         return await picture(done + " The window now:")
 
-    functions = [desktop_read, desktop_click, desktop_type, desktop_keys, desktop_open_app, desktop_switch, desktop_do,
+    functions = [desktop_read, desktop_click, desktop_type, desktop_keys, desktop_open_app, desktop_switch, desktop_close, desktop_do,
                  desktop_wait_for, desktop_point_out]
     tools = [StructuredTool.from_function(coroutine=guarded(f), name=f.__name__, description=(f.__doc__ or "").strip(),
                                           args_schema=_schema(f)) for f in functions]

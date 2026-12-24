@@ -23,6 +23,9 @@ ALIASES = {
     "microsoft teams": "teams", "store": "microsoft store",
 }
 
+# Another app for the same service, when the usual one is not installed
+STAND_INS = {"telegram": "unigram"}
+
 _lock = threading.Lock()
 _apps: Dict[str, str] = {}
 _loaded = 0.0
@@ -74,7 +77,11 @@ def find(name: str, apps: Optional[Dict[str, str]] = None) -> Optional[Tuple[str
             if all(w in title.split() for w in words) and not re.search(r"\b(uninstall|help|readme|website|manual)\b", title)]
     if len(hits) == 1:
         return hits[0]
-    if hits or len(wanted) < 5:
+    if hits:
+        return None
+    if STAND_INS.get(wanted) in plain:
+        return plain[STAND_INS[wanted]]
+    if len(wanted) < 5:
         return None
     # Speech is sometimes heard slightly wrong ("node pad"): take a clear near-match only
     scores = sorted(((SequenceMatcher(None, wanted.replace(" ", ""), title.replace(" ", "")).ratio(), title) for title in plain), reverse=True)

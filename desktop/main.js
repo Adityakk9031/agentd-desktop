@@ -19,6 +19,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+const { listenForWake, SURE } = require("./wake.js");
 
 const E2E = process.argv.includes("--e2e");      // drive the real screens end to end, print a report, quit
 const SMOKE = process.argv.includes("--smoke") || E2E; // start, check, quit (used by tests)
@@ -138,7 +139,7 @@ function createWindow() {
     backgroundColor: "#1b1b1a",
     title: "agentd",
     autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, "app-preload.js") },
   });
   mainWindow.on("close", (event) => {
     if (quitting || !tray) return;
@@ -169,19 +170,87 @@ function openMain() {
 
 function createTray() {
   tray = new Tray(path.join(__dirname, "tray.png"));
-  tray.setToolTip("agentd");
+  drawTray();
+  tray.on("click", openMain);
+}
+
+function drawTray() {
+  if (!tray) return;
+  tray.setToolTip(handsFree.on ? "agentd (listening for “Hey agentd”)" : "agentd");
   const atSignIn = app.isPackaged && process.platform !== "linux";  // in development this would register electron.exe itself
   const entry = { path: process.execPath, args: ["--hidden"] };
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open agentd", click: openMain },
     { label: `Talk or type (${BAR_SHORTCUT.replace("Control", "Ctrl")})`, click: () => toggleBar() },
+    { label: "Listen for “Hey agentd”", type: "checkbox", visible: isWindows, checked: handsFree.on, click: (item) => setHandsFree(item.checked).then((state) => {
+      if (state.error) tray.displayBalloon({ title: "agentd cannot listen", content: state.error });
+    }) },
     { type: "separator" },
     { label: "Start when I sign in", type: "checkbox", visible: atSignIn, checked: atSignIn && app.getLoginItemSettings(entry).openAtLogin,
       click: (item) => app.setLoginItemSettings({ ...entry, openAtLogin: item.checked }) },
     { label: "Quit agentd", click: () => { quitting = true; app.quit(); } },
   ]));
-  tray.on("click", openMain);
 }
+
+// ------------------------------------------------------------------ hands-free
+// "Hey agentd" opens the bar. Off until the user turns it on; the listener rests while the bar itself listens.
+
+const handsFree = { on: false, error: "", stop: null };
+const WAKE_ERRORS = {
+  microphone: "No microphone could be used. Connect one, or allow it in Windows Settings, Privacy & security, Microphone.",
+  language: "Windows has no English speech recognition on this computer. Add it in Settings, Time & language, Speech.",
+  failed: "Windows speech recognition stopped working. Try turning this on again.",
+};
+
+function startWake() {  // resolves when it listens, or with what went wrong
+  if (!handsFree.on || handsFree.stop || (barWindow && barWindow.isVisible())) return Promise.resolve("");
+  return new Promise((resolve) => {
+    handsFree.stop = listenForWake({
+      wav: E2E ? process.env.AGENTD_E2E_WAKE || "" : "",
+      onReady: () => { handsFree.error = ""; resolve(""); },
+      onWake: (said) => woken(said).catch(() => {}),
+      onError: (why) => {
+        handsFree.stop = null;
+        handsFree.on = false;
+        handsFree.error = WAKE_ERRORS[why] || WAKE_ERRORS.failed;
+        drawTray();
+        resolve(handsFree.error);
+      },
+    });
+  });
+}
+
+function stopWake() {
+  if (handsFree.stop) handsFree.stop();
+  handsFree.stop = null;
+}
+
+async function setHandsFree(on) {
+  handsFree.error = "";
+  handsFree.on = Boolean(on) && isWindows;
+  if (handsFree.on) await startWake(); else stopWake();
+  try { fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), handsFree: handsFree.on })); } catch { /* asked again next time */ }
+  drawTray();
+  return handsFreeState();
+}
+const handsFreeState = () => ({ possible: isWindows, on: handsFree.on, error: handsFree.error });
+
+async function woken({ sure, more, wav }) {
+  if (!barWindow) return;
+  const page = barWindow.webContents;
+  let said = { wav, more };
+  if (sure < SURE) {  // sounded like it: the better speech model decides
+    said = await page.executeJavaScript(`barCheckWake(${JSON.stringify(wav)})`);
+    if (!said) return;
+  }
+  if (!handsFree.stop) return;  // turned off, or the bar was opened meanwhile
+  openBar();
+  await page.executeJavaScript(`barWoken(${JSON.stringify(said)})`, true);
+}
+
+const fromMain = (event) => mainWindow && event.sender === mainWindow.webContents;
+ipcMain.handle("hands-free:get", (event) => (fromMain(event) ? handsFreeState() : null));
+ipcMain.handle("hands-free:set", (event, on) => (fromMain(event) ? setHandsFree(on) : null));
 
 function sayItStays() {  // once, so nobody wonders where it went
   const settings = readSettings();
@@ -249,16 +318,22 @@ function hideBar() {
   if (!barWindow || !barWindow.isVisible()) return;
   barWindow.webContents.executeJavaScript("barHidden()").catch(() => {});
   barWindow.hide();
+  if (!quitting) startWake();
 }
 
 function toggleBar() {
   if (!barWindow) return;
   if (barWindow.isVisible()) return hideBar();
+  openBar();
+  barWindow.webContents.executeJavaScript("barShown()", true).catch(() => {});
+}
+
+function openBar() {
+  stopWake();  // the bar listens now
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const { height } = barWindow.getBounds();
   barWindow.setBounds({ x: Math.round(area.x + (area.width - BAR_WIDTH) / 2), y: area.y + area.height - height - 18, width: BAR_WIDTH, height });
   barWindow.showInactive();
-  barWindow.webContents.executeJavaScript("barShown()", true).catch(() => {});
 }
 
 async function showMessage(window, message, detail = "") {
@@ -297,6 +372,7 @@ async function boot() {
   await createBar(origin).catch((error) => console.error(`The floating bar could not open: ${error.message}`));
   if (!SMOKE && !globalShortcut.register(BAR_SHORTCUT, toggleBar)) console.error(`Another app already uses ${BAR_SHORTCUT}.`);
 
+  if (!SMOKE && readSettings().handsFree) { handsFree.on = isWindows; startWake(); }
   if (!SMOKE || E2E) createTray();  // only once everything works: before that, closing the window quits
 
   if (E2E) await e2e(mainWindow);
@@ -326,6 +402,7 @@ async function e2e(window) {
     Object.assign(report.changeOfMind, { ok: report.changeOfMind.ok && !first && second, onDisk: { first, second } });
   }
   report.bar = await barCheck();
+  if (process.env.AGENTD_E2E_WAKE) report.wake = await wakeCheck();
   // Closing the window hides it, and the tray brings it back
   window.close();
   await new Promise((r) => setTimeout(r, 400));
@@ -370,6 +447,26 @@ async function barCheck() {
     const stillListening = await barWindow.webContents.executeJavaScript("Voice.on");
     const ok = shown && !stillListening && /Opened Downloads/.test(result.typed) && (!process.env.AGENTD_E2E_AUDIO || /^Opened /.test(result.spoken));
     return { ok, ...result, shown, focused, height, stillListening };
+  } catch (error) { return { ok: false, error: String(error && error.message || error) }; }
+}
+
+async function wakeCheck() {
+  // A recording says "Hey agentd, open my downloads folder": the bar opens by itself, does it, answers aloud and goes back to sleep
+  try {
+    const started = Date.now(), page = barWindow.webContents;
+    const state = await setHandsFree(true);
+    const until = async (check, ms) => { for (let i = 0; i < ms / 200; i++) { if (await check()) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
+    const opened = await until(() => barWindow.isVisible(), 30000);
+    const openedMs = Date.now() - started;
+    const done = await until(() => page.executeJavaScript('Boolean(document.querySelector("#bar-answer .md, #bar-answer .error"))'), 30000);
+    const result = await page.executeJavaScript('({ heard: document.getElementById("bar-said").textContent, answer: document.getElementById("bar-answer").textContent, listening: Voice.on, handsFree, talking: Voice.talking })');
+    fs.writeFileSync(path.join(app.getPath("temp"), "agentd-wake.png"), (await page.capturePage()).toPNG());
+    const resting = !handsFree.stop;  // the wake listener must not run while the bar listens
+    handsFree.on = false;  // the recording would wake it again
+    await page.executeJavaScript('heard("Go to sleep.")');
+    const slept = await until(() => !barWindow.isVisible(), 3000) && !(await page.executeJavaScript("Voice.on || handsFree"));
+    await setHandsFree(false);
+    return { ok: opened && done && resting && slept && result.listening && result.handsFree && /^Opened Downloads/.test(result.answer), error: state.error || undefined, openedMs, resting, slept, ...result };
   } catch (error) { return { ok: false, error: String(error && error.message || error) }; }
 }
 
@@ -492,6 +589,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("activate", () => { if (mainWindow) openMain(); else if (!quitting) boot(); });
   app.on("window-all-closed", () => { quitting = true; stopRuntime(); app.quit(); });
-  app.on("before-quit", () => { quitting = true; stopRuntime(); });
+  app.on("before-quit", () => { quitting = true; stopWake(); stopRuntime(); });
   app.on("will-quit", () => globalShortcut.unregisterAll());
+  process.on("exit", stopWake);  // the listener never outlives the app
 }

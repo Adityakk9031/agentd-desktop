@@ -5,8 +5,9 @@ about, so agentd does them at once, with no key, no cost and no waiting. Anythin
 with more to it ("open the report and fix the totals") goes to the agent as before.
 
 What is matched is what the user literally said, so it is not asked about again.
-The list is short on purpose: nothing here deletes, sends, closes, pays or runs a
-command, and the fixed rules (no password boxes, no security windows) still apply.
+The list is short on purpose: nothing here deletes, sends, pays or runs a command,
+and the fixed rules (no password boxes, no security windows) still apply. Closing
+only asks the app to close, as its X button does, so it can still offer to save.
 
 Freefall and Opensky (both MIT) have the same idea; the grammar here is our own.
 Set AGENTD_INSTANT=0 to switch it off.
@@ -19,7 +20,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 from agentd.computer import apps, desktop
 from agentd.computer.safety import Blocked
@@ -27,14 +28,14 @@ from agentd.computer.safety import Blocked
 
 @dataclass(frozen=True)
 class Instant:
-    kind: str       # app | site | folder | scroll | keys | type | media | window | switch | screenshot
+    kind: str       # app | site | search | folder | scroll | keys | type | media | window | switch | close | tab | screenshot
     value: str
     amount: int = 0
 
 
 # These act on whatever window is in front, so they only make sense from the
 # floating bar or by voice; in the chat window "undo" means something else.
-IN_FRONT = {"scroll", "keys", "type", "window"}
+IN_FRONT = {"scroll", "keys", "type", "window", "search", "close", "tab"}
 
 SITES = {
     "youtube": "https://www.youtube.com", "google": "https://www.google.com", "gmail": "https://mail.google.com",
@@ -43,8 +44,23 @@ SITES = {
     "google calendar": "https://calendar.google.com", "amazon": "https://www.amazon.com", "flipkart": "https://www.flipkart.com",
     "netflix": "https://www.netflix.com", "wikipedia": "https://www.wikipedia.org", "reddit": "https://www.reddit.com",
 }
+# Opened as a website when the app itself is not installed
+WEB_APPS = {
+    "spotify": "https://open.spotify.com", "whatsapp": "https://web.whatsapp.com", "telegram": "https://web.telegram.org",
+    "instagram": "https://www.instagram.com", "facebook": "https://www.facebook.com", "discord": "https://discord.com/app",
+    "slack": "https://app.slack.com", "notion": "https://www.notion.so", "outlook": "https://outlook.live.com",
+    "x": "https://x.com", "twitter": "https://x.com", "canva": "https://www.canva.com", "figma": "https://www.figma.com",
+}
+SEARCH = {
+    "google": "https://www.google.com/search?q=", "youtube": "https://www.youtube.com/results?search_query=",
+    "amazon": "https://www.amazon.com/s?k=", "flipkart": "https://www.flipkart.com/search?q=",
+    "wikipedia": "https://en.wikipedia.org/w/index.php?search=", "github": "https://github.com/search?q=",
+    "spotify": "https://open.spotify.com/search/", "google maps": "https://www.google.com/maps/search/", "maps": "https://www.google.com/maps/search/",
+}
+BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
 FOLDERS = ("downloads", "documents", "desktop", "pictures", "music", "videos")
 KEYS = {
+    r"(?:reopen|restore)(?: the)?(?: last| closed)* tab": "{Ctrl}{Shift}t",
     r"(?:open )?(?:a )?new tab": "{Ctrl}t", r"next tab": "{Ctrl}{Tab}", r"(?:previous|last) tab": "{Ctrl}{Shift}{Tab}",
     r"go back|back": "{Alt}{Left}", r"go forward": "{Alt}{Right}", r"(?:refresh|reload)(?: (?:the |this )?page)?": "{Ctrl}r",
     r"undo(?: that| it)?": "{Ctrl}z", r"redo(?: that| it)?": "{Ctrl}y", r"copy(?: that| it| this)?": "{Ctrl}c",
@@ -95,11 +111,46 @@ def match(text: str, in_front: bool = True) -> Optional[Instant]:
 
     plain = re.sub(r"\s+", " ", said).rstrip(".!। ").strip()
     low = plain.casefold()
+    search = _search(plain) if in_front else None
+    if search:
+        return search
     if _MORE.search(low):
         return None
 
-    found = _open(plain) or _scroll(low) or _fixed(low)
+    found = _open(plain) or _close(plain) or _scroll(low) or _fixed(low)
     return found if found and (in_front or found.kind not in IN_FRONT) else None
+
+
+def is_complete(text: str) -> bool:
+    """Whether what was said so far is a whole command, so there is no need to wait for more words."""
+    command = match(text)
+    return command is not None and command.kind not in ("type", "search")
+
+
+def _search(plain: str) -> Optional[Instant]:
+    """"Search YouTube for lofi music": opens the results. Anything to do with them is for the agent."""
+    sites = "|".join(sorted(SEARCH, key=len, reverse=True))
+    m = re.fullmatch(rf"search (?:on )?(?P<site>{sites}) for (?P<what>.+)", plain, re.I) \
+        or re.fullmatch(rf"search (?:for )?(?P<what>.+) (?:on|in) (?P<site>{sites})", plain, re.I) \
+        or re.fullmatch(rf"(?P<site>{sites}) (?:par|pe|me|mein) (?P<what>.+) (?:search|dhundo|khojo)(?: karo| kar do)?", plain, re.I)
+    if not m or re.search(r"\b(and|then|aur|phir)\b|[,;:?]", m["what"], re.I):
+        return None
+    return Instant("search", SEARCH[m["site"].casefold()] + quote_plus(m["what"].strip()))
+
+
+def _close(plain: str) -> Optional[Instant]:
+    m = re.fullmatch(r"close(?: down)? (.+)", plain, re.I) or re.fullmatch(r"(.+?) (?:band karo|band kar do|बंद करो|बंद कर दो)", plain, re.I)
+    if not m:
+        return None
+    what = re.sub(r"^(the|my) ", "", m[1].casefold())
+    if re.fullmatch(r"(?:(?:this|current|ye|yeh) )?tab", what):
+        return Instant("tab", "close")
+    if re.fullmatch(r"(?:(?:this|current|ye|yeh) )?(?:window|app)|this|it", what):
+        return Instant("close", "")
+    if re.search(r"\b(all|every|everything|other|others|tabs|windows|apps|account|file|files|deal|laptop|computer|pc)\b", what) \
+            or not re.fullmatch(r"[\w .+&'-]{2,40}", what) or len(what.split()) > 3:
+        return None
+    return Instant("close", re.sub(r" (app|window)$", "", what))
 
 
 def _open(plain: str) -> Optional[Instant]:
@@ -173,6 +224,12 @@ def _front():
     return window
 
 
+def _named(title: str) -> list:
+    """Open windows with these words in their title, never agentd's own."""
+    return [w for w in desktop._top_windows() if title.casefold() in (w.Name or "").casefold()
+            and not desktop.OWN_TITLES.search(w.Name or "")]
+
+
 def _do(command: Instant) -> str:
     import uiautomation as auto
 
@@ -180,11 +237,21 @@ def _do(command: Instant) -> str:
     if kind == "app":
         return desktop._open_app(value, look=False)
     if kind == "switch":
-        titles = [w for w in desktop._top_windows() if value.casefold() in (w.Name or "").casefold()
-                  and not desktop.OWN_TITLES.search(w.Name or "")]
+        titles = _named(value)
         desktop._check_window(titles[0])
         titles[0].SetActive()
         return f"Switched to {titles[0].Name}."
+    if kind == "close":
+        window = _front() if not value else _named(value)[0]
+        desktop._check_window(window)
+        return desktop._close_window(window, value or "the window")
+    if kind == "tab":
+        window = _front()
+        if desktop._process_name(window) not in BROWSERS:
+            raise ValueError("the window in front is not a browser.")
+        window.SetFocus()
+        auto.SendKeys("{Ctrl}w", waitTime=0.1)
+        return "Closed the tab. Say “reopen tab” to get it back."
     if kind == "scroll":
         window = _front()
         left, top, right, bottom = desktop._rect(window)
@@ -234,9 +301,8 @@ def _possible(command: Instant) -> bool:
     """Whether this can be done exactly here; if not, the agent gets the request."""
     if command.kind == "app":
         return apps.find(command.value) is not None
-    if command.kind == "switch":
-        return len([1 for w in desktop._top_windows() if command.value.casefold() in (w.Name or "").casefold()
-                    and not desktop.OWN_TITLES.search(w.Name or "")]) == 1
+    if command.kind == "switch" or (command.kind == "close" and command.value):
+        return len(_named(command.value)) == 1
     if command.kind == "site":
         from agentd.safety.lookalike import check
 
@@ -255,13 +321,17 @@ async def run(text: str, in_front: bool = True) -> Optional[Dict[str, Any]]:
     worker = desktop.worker()
     try:
         if not await worker.run(_possible, command):
-            return None
-        if command.kind in ("site", "folder"):
-            target = command.value if command.kind == "site" else str(Path.home() / command.value.capitalize())
+            web = WEB_APPS.get(command.value.casefold()) if command.kind == "app" else None
+            if web is None:
+                return None
+            command = Instant("site", web)
+        if command.kind in ("site", "search", "folder"):
+            target = command.value if command.kind != "folder" else str(Path.home() / command.value.capitalize())
             if command.kind == "folder" and not Path(target).is_dir():
                 return None
             await asyncio.to_thread(os.startfile, target)  # noqa: S606 - the user's own browser or file explorer
-            answer = f"Opened {urlparse(target).hostname if command.kind == 'site' else command.value.capitalize()}."
+            answer = (f"Opened {command.value.capitalize()}." if command.kind == "folder"
+                      else f"{'Searched' if command.kind == 'search' else 'Opened'} {urlparse(target).hostname}.")
         else:
             answer = await worker.run(_do, command)
         ok = True

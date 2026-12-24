@@ -10,6 +10,10 @@ let running = null;     // { controller, runId }
 let talk = null;        // this conversation, saved with the main window's chats
 let question = null;    // the approval waiting for an answer
 let next = "";          // said just as a task ended: done right after it
+let open = false;       // whether the bar is on the screen
+let handsFree = false;  // opened with "Hey agentd": answers and questions are spoken, and it closes by itself
+let active = 0;         // when something last happened, for closing by itself
+const REST_MS = 30 * 1000;  // hands-free, it stops listening after this long without a word
 
 new ResizeObserver(() => shell.height($("bar").offsetHeight + 12)).observe($("bar"));
 
@@ -51,10 +55,12 @@ function ask(event) {
     event.once_only ? null : el("button", { class: "btn small secondary", type: "button", onclick: () => answer("always") }, "Allow for this task"),
     el("button", { class: "btn small secondary danger", type: "button", onclick: () => answer("deny") }, "Deny"));
   question = { id: event.id, answer, onceOnly: event.once_only };
+  if (handsFree) Voice.speak(event.kind === "handoff" ? event.title
+    : `May I: ${event.title}? ${event.once_only ? "This one needs a click." : "Say allow it, or deny."}`, true);
   $("bar-ask").replaceChildren(el("div", { class: "ask" },
     el("div", { class: "q" }, (event.kind === "handoff" ? "" : "May I: ") + event.title),
     event.detail ? el("pre", {}, event.detail) : null, buttons,
-    el("p", { class: "muted" }, event.once_only ? "This one needs a click." : Voice.on ? "Or say “allow” or “deny”." : "")));
+    el("p", { class: "muted" }, event.once_only ? "This one needs a click." : Voice.on ? "Or say “allow it” or “deny”." : "")));
 }
 
 function progress(events) {  // the bar comes back by itself when there is a question
@@ -84,7 +90,7 @@ async function tell(text) {
   } catch { next = text; if (!running) { next = ""; send(text); } }  // it had just finished
 }
 
-async function send(task) {
+async function send(task, spoken = false) {
   if (!task) return;
   if (running) return tell(task);
   Voice.hush();
@@ -106,27 +112,33 @@ async function send(task) {
   }, 400);
   try {
     const result = await api("/api/submit", { method: "POST", signal: running.controller.signal, body: JSON.stringify({
-      task, mode: "agent", run_id: runId, source: "bar", access: store.get("agentd.access", "ask"),
+      task, mode: "agent", run_id: runId, source: "bar", spoken, access: store.get("agentd.access", "ask"),
       effort: store.get("agentd.effort", ""), history: earlier }) });
     remember({ kind: "result", result });
     show(result.final_answer || "Done.");
     shell.show();
-    Voice.speak(result.final_answer || "");
+    Voice.speak(result.final_answer || "", handsFree);
   } catch (error) {
     const text = error.name === "AbortError" ? "Stopped." : error.message;
     remember({ kind: "error", text });
     show(text, error.name !== "AbortError");
+    if (handsFree && error.name !== "AbortError") Voice.speak("That did not work. The details are on the screen.", true);
   } finally {
     clearInterval(timer);
     running = null;
     question = null;
+    active = Date.now();
     $("bar-ask").replaceChildren();
     $("bar-stop").hidden = true;
   }
   if (next) { const text = next; next = ""; send(text); }
 }
 
-function heard(text) {
+function heard(said) {
+  active = Date.now();
+  const text = Voice.afterWake(said).rest;  // "Hey agentd" may be said again while it listens
+  if (!text) return Voice.hush();
+  if (Voice.isBye(text) && !question) { Voice.hush(); return shell.hide(); }  // a running task goes on
   if (Voice.isStop(text)) { Voice.hush(); next = ""; if (running) running.controller.abort(); return; }
   if (question) {
     if (Voice.isDeny(text)) question.answer("deny");
@@ -134,7 +146,7 @@ function heard(text) {
     if (Voice.isDeny(text)) return;
   }
   if (running && text.trim().split(/\s+/).length < 2) return;  // a stray word is not a new instruction
-  send(text);
+  send(text, true);
 }
 
 function micOff() {
@@ -146,6 +158,7 @@ function micOff() {
 async function micOn() {
   let status;
   try { status = await api("/api/voice"); } catch (error) { return show(error.message, true); }
+  if (!open) return;  // closed again meanwhile: a hidden bar never listens
   if (!status.ready) return offerVoice(status);
   $("bar-mic").classList.add("on");
   $("bar-input").placeholder = "Listening…";
@@ -189,5 +202,31 @@ $("bar-open").addEventListener("click", () => shell.openApp());
 window.addEventListener("keydown", (event) => { if (event.key === "Escape" && !running) shell.hide(); });
 
 // Called by the desktop app when the bar appears and disappears
-window.barShown = () => { if (!running) $("bar-card").hidden = true; micOn(); };
-window.barHidden = () => { micOff(); Voice.hush(); };  // a hidden bar never listens; a running task goes on
+window.barShown = () => { open = true; if (!running) $("bar-card").hidden = true; micOn(); };
+window.barHidden = () => { open = false; handsFree = false; micOff(); Voice.hush(); };  // a hidden bar never listens; a running task goes on
+
+// Called when the wake words were heard. unsure: check the sound again before opening.
+window.barCheckWake = async (wav) => {
+  try {
+    const { woken, rest } = Voice.afterWake((await Voice.transcribe(Voice.fromWav(wav))).text);
+    return woken ? { rest } : null;
+  } catch { return null; }
+};
+window.barWoken = async ({ wav, rest, more }) => {
+  handsFree = true;
+  active = Date.now();
+  Voice.chime();
+  window.barShown();
+  if (rest === undefined && more) {  // the command was said in the same breath
+    clearCard("");
+    $("bar-answer").replaceChildren(el("span", { class: "working" }, el("span", { class: "spinner" }), "One moment…"));
+    try { rest = Voice.afterWake((await Voice.transcribe(Voice.fromWav(wav))).text).rest; }
+    catch (error) { return show(error.message, true); }
+    if (!running) $("bar-card").hidden = true;
+  }
+  if (rest) heard(rest);
+};
+setInterval(() => {
+  if (!handsFree || running || question || Voice.talking || $("bar-input").value) { if (Voice.talking) active = Date.now(); return; }
+  if (Date.now() - active > REST_MS) shell.hide();
+}, 1000);

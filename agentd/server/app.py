@@ -198,6 +198,7 @@ class TaskRequest(BaseModel):
     effort: Optional[str] = None  # "low" | "medium" | "high"; empty = AGENTD_EFFORT, else the model's own default
     history: Optional[list[Dict[str, str]]] = None  # earlier turns of this conversation
     source: str = "chat"  # "chat" (the main window) or "bar" (the floating bar and voice, over the user's other apps)
+    spoken: bool = False  # the user said it aloud, so the answer is kept short enough to listen to
 
 
 class SubmitResponse(BaseModel):
@@ -689,7 +690,10 @@ async def voice_transcribe(request: Request, language: str = ""):
         if len(sound) > (MAX_SECONDS + 1) * RATE * 2:
             raise HTTPException(status_code=413, detail="That was too long. Speak for up to a minute at a time.")
     try:
-        return await asyncio.to_thread(voice.transcribe, bytes(sound), language)
+        heard = await asyncio.to_thread(voice.transcribe, bytes(sound), language)
+        from agentd.computer.instant import is_complete
+
+        return {**heard, "instant": is_complete(heard["text"])}
     except VoiceError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
@@ -731,7 +735,8 @@ async def submit_task(request: TaskRequest, http_request: Request):
             run = asyncio.create_task(workflow_service.run_team(request.task, on_event=events.append, gate=gate))
         else:
             run = asyncio.create_task(workflow_service.run_agent(
-                request.task, on_event=events.append, gate=gate, history=request.history))
+                request.task, on_event=events.append, gate=gate, history=request.history,
+                **({"spoken": True} if request.spoken else {})))
         if effort_token is not None:
             reset_effort(effort_token)  # the run's own task keeps its copy
         while not run.done():

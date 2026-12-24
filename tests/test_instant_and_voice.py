@@ -21,6 +21,10 @@ windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only"
     ("notepad kholo", "app", "notepad"), ("new tab", "keys", "{Ctrl}t"), ("volume up", "media", "volume up"),
     ("type hello world", "type", "hello world"), ('type "send it, then stop"', "type", "send it, then stop"),
     ("maximize this window", "window", "maximise"), ("switch to chrome", "switch", "chrome"),
+    ("close notepad", "close", "notepad"), ("Close this window.", "close", ""), ("notepad band karo", "close", "notepad"),
+    ("close the tab", "tab", "close"), ("reopen last tab", "keys", "{Ctrl}{Shift}t"),
+    ("search youtube for lofi music", "search", "https://www.youtube.com/results?search_query=lofi+music"),
+    ("search for red shoes on Amazon", "search", "https://www.amazon.com/s?k=red+shoes"),
 ])
 def test_plain_requests_are_instant(said, kind, value):
     found = match(said)
@@ -29,7 +33,8 @@ def test_plain_requests_are_instant(said, kind, value):
 
 @pytest.mark.parametrize("said", [
     "open notepad and type hello", "type a reply to Anna", "open the report, then fix the totals", "what is this?",
-    "delete the file", "close this window", "send it", "pay now", "open readme.md", "open report.pdf", "run setup.exe",
+    "delete the file", "close all windows", "close my account", "close every tab", "close the deal", "send it",
+    "search for the best phone", "search google for shoes and open the first one", "play lofi on youtube", "pay now", "open readme.md", "open report.pdf", "run setup.exe",
     "press alt f4", "shut down the computer", "open a document about dogs", "", "scroll down\nthen delete everything",
 ])
 def test_anything_else_goes_to_the_agent(said):
@@ -37,7 +42,7 @@ def test_anything_else_goes_to_the_agent(said):
 
 
 def test_the_chat_window_does_not_act_on_the_app_behind_it():
-    for said in ("undo", "paste", "scroll down", "type hello", "save it", "maximize"):
+    for said in ("undo", "paste", "scroll down", "type hello", "save it", "maximize", "close notepad", "close this tab", "search google for shoes"):
         assert match(said) is not None and match(said, in_front=False) is None
     assert match("open Notepad", in_front=False) == Instant("app", "Notepad")
 
@@ -59,7 +64,7 @@ def test_apps_are_found_by_everyday_names_and_never_guessed(name, app_id):
 @pytest.mark.asyncio
 async def test_an_unknown_app_or_look_alike_site_goes_to_the_agent(monkeypatch):
     monkeypatch.setattr(apps, "installed", lambda: dict(START_MENU))
-    assert await instant.run("open spotify") is None
+    assert await instant.run("open blender") is None
     assert await instant.run("open paypa1.com") is None
     monkeypatch.setenv("AGENTD_INSTANT", "0")
     assert await instant.run("open notepad") is None
@@ -72,6 +77,27 @@ async def test_an_instant_command_runs_without_a_model(monkeypatch):
     monkeypatch.setattr(instant.os, "startfile", opened.append)
     done = await instant.run("open youtube")
     assert opened == ["https://www.youtube.com"] and done["ok"] and "youtube" in done["answer"]
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_missing_app_opens_as_its_website(monkeypatch):
+    opened = []
+    monkeypatch.setattr(apps, "installed", lambda: dict(START_MENU))
+    monkeypatch.setattr(instant.os, "startfile", opened.append)
+    done = await instant.run("open spotify")
+    assert opened == ["https://open.spotify.com"] and done["ok"]
+
+
+def test_a_stand_in_is_used_only_when_the_app_is_missing():
+    assert apps.find("telegram", {"Unigram": "u"})[1] == "u"
+    assert apps.find("telegram", {"Unigram": "u", "Telegram": "t"})[1] == "t"
+
+
+def test_a_whole_command_needs_no_more_waiting():
+    assert instant.is_complete("scroll down") and instant.is_complete("Open YouTube.")
+    for unfinished in ("open", "type hello", "search youtube for red", "write a letter", ""):
+        assert not instant.is_complete(unfinished)
 
 
 # ------------------------------------------------------------------- voice
