@@ -279,6 +279,8 @@ dialog pre.notes:empty { display: none; }
 .mic:hover { color: var(--text); border-color: var(--accent); }
 .mic.on { color: var(--accent-text); background: var(--accent); border-color: var(--accent);
   box-shadow: 0 0 0 calc(var(--level, 0) * 9px) var(--accent-soft); }
+.mic-hint { margin: 0 2px 8px; font-size: 13px; color: var(--muted); }
+.mic-hint.fail { color: var(--text); }
 .mic.busy { animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
 dialog .fields.one { display: grid; gap: 12px; margin-bottom: 14px; }

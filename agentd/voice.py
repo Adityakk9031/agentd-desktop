@@ -23,7 +23,8 @@ import httpx
 
 RATE = 16_000
 MIN_SECONDS, MAX_SECONDS = 0.25, 60
-QUIET = 0.004   # average loudness below this is silence; Whisper invents words for silence
+QUIET = 0.004   # loudness below this is silence; Whisper invents words for silence
+IDLE = 60       # seconds without speech after which the model is woken up again
 LANGUAGES = ("", "en", "hi", "es", "fr", "de", "pt", "it", "ja", "ko", "zh", "ar", "bn", "ta", "te", "mr", "gu", "ur", "ru")
 
 _SHARED = {
@@ -46,6 +47,14 @@ MODELS: Dict[str, Dict[str, Any]] = {
                   "onnx/decoder_model_merged_int8.onnx": ("ec07c3cbb64172c39791e26ee870a65ac22b458c36722bfe2776b3dbf741e0c9", 156_750_845)},
     },
 }
+
+
+def _loudest(sound) -> float:
+    """Loudness of the loudest quarter second, so pauses around a few quiet words do not count."""
+    import numpy as np
+
+    size = RATE // 4
+    return max((float(np.sqrt(np.mean(sound[i:i + size] ** 2))) for i in range(0, len(sound) - size + 1, size)), default=0.0)
 
 
 class VoiceError(RuntimeError):
@@ -82,6 +91,7 @@ class Voice:
         self._download: Optional[threading.Thread] = None
         self.progress = 0.0
         self.error = ""
+        self._used = 0.0                     # when the model last ran
 
     def choice(self) -> str:
         """The model the user chose last, else whichever is there."""
@@ -144,6 +154,7 @@ class Voice:
                         raise VoiceError("The downloaded speech model is damaged. Try again.")
                     part.replace(target)
             self.progress = 1.0
+            self.warm()
         except VoiceError as exc:
             self.error = str(exc)
         except Exception as exc:
@@ -163,11 +174,14 @@ class Voice:
         return self._engine
 
     def warm(self) -> None:
-        """Load the model ahead of the first words. Harmless when it is not there."""
+        """Get the model ready ahead of the first words. Harmless when it is not there."""
+        import numpy as np
+
         try:
-            if self.status()["ready"]:
-                with self._lock:
-                    self._load()
+            if self.status()["ready"] and time.monotonic() - self._used > IDLE:
+                with self._lock:  # after a while Windows moves it out of memory; one short run brings it back
+                    self._load().recognize(np.zeros(RATE // 2, dtype=np.float32), sample_rate=RATE, language="en")
+                    self._used = time.monotonic()
         except Exception:
             pass
 
@@ -179,7 +193,7 @@ class Voice:
             raise VoiceError("Turn voice on first: the speech model is not downloaded yet.")
         sound = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
         sound = sound[: MAX_SECONDS * RATE]
-        if len(sound) < MIN_SECONDS * RATE or float(np.sqrt(np.mean(sound ** 2))) < QUIET:
+        if len(sound) < MIN_SECONDS * RATE or _loudest(sound) < QUIET:
             return {"text": "", "seconds": 0.0}
         started = time.perf_counter()
         # Whisper looks at 30 seconds at a time
@@ -188,6 +202,7 @@ class Voice:
             engine = self._load()
             text = " ".join(str(engine.recognize(piece, sample_rate=RATE, language=language if language in LANGUAGES and language else None)).strip()
                             for piece in pieces if len(piece) >= MIN_SECONDS * RATE)
+            self._used = time.monotonic()
         return {"text": text.strip(), "seconds": round(time.perf_counter() - started, 2)}
 
 

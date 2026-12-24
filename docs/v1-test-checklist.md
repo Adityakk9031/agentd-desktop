@@ -46,6 +46,11 @@ with the time it happened (the audit log keeps every approval).
 ## 4b. Voice and the floating bar
 - [ ] Click the microphone (or Voice in the sidebar) → turn voice on → the speech
       model downloads once (78 MB, or 250 MB for "small").
+- [ ] Click the microphone in the chat box and say a task → a line shows
+      "Hearing you…", then "Turning your words into text…", and the task is sent.
+      Try it by staying quiet at the end, and by clicking the microphone again.
+- [ ] Click it and say nothing → after 8 seconds it says it cannot hear you, and
+      after 30 it switches off.
 - [ ] Press Ctrl+Shift+Space over any app → the bar opens. Say "open Notepad" →
       it opens at once, with no AI used.
 - [ ] Say something bigger ("write a short poem in this window") → the agent does

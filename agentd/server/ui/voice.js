@@ -11,6 +11,7 @@ const Voice = (() => {
   const EARLY_MAX_MS = 4000;   // only for short sentences, and once for each: a wasted try costs time
   const MIN_SPEECH_MS = 200;   // shorter sounds are clicks and coughs
   const MAX_MS = 45000;
+  const STEADY_BLOCKS = 94;    // about 3 s: speech dips within that time, even in an echoing room; a fan does not
 
   const OVER_MS = 2600;        // while agentd talks there may be no silence, so what is heard is cut into pieces
   const ECHO_TAIL_MS = 700;    // its last words are still in the room for this long
@@ -68,7 +69,8 @@ const Voice = (() => {
   // Splits a stream of blocks into sentences by loudness, following the room's own noise level.
   // While agentd itself talks, a long stretch of sound is handed over in pieces (cut = true).
   // onEarly may start on the text during the pause; it returns { text: Promise, instant }.
-  function sentenceFinder(onSentence, onLevel, over = () => false, onEarly = null) {
+  // feed.finish() ends the sentence now; it returns whether anything was said.
+  function sentenceFinder(onSentence, onLevel, over = () => false, onEarly = null, endMs = END_MS) {
     let overlap = false, early = null, tried = false;
     const join = (said) => {
       const samples = new Float32Array(said.length * said[0].length);
@@ -77,11 +79,21 @@ const Voice = (() => {
     };
     let noise = 0.004, speaking = false, quiet = 0, loud = 0, blocks = [];
     const before = [];         // a little sound from before the first word, so its start is not cut off
-    return (block) => {
+    const levels = [];
+    const end = (cut) => {
+      const said = blocks, enough = loud >= MIN_SPEECH_MS, during = overlap, ready = early;
+      speaking = false; overlap = false; loud = 0; quiet = 0; blocks = []; early = null; tried = false;
+      if (enough) onSentence(join(said), ready ? { during, cut, early: ready } : { during, cut });
+      return enough;
+    };
+    const feed = (block) => {
       let sum = 0;
       for (const v of block) sum += v * v;
       const level = Math.sqrt(sum / block.length);
-      const threshold = Math.max(0.008, noise * 3);
+      levels.push(level);
+      if (levels.length > STEADY_BLOCKS) levels.shift();
+      if (levels.length === STEADY_BLOCKS) noise = Math.max(noise, Math.min(...levels) * 1.5);  // steady sound is the room, not someone talking
+      const threshold = speaking ? Math.max(0.004, noise * 1.7) : Math.max(0.006, noise * 2.5);  // once someone talks, softer words count too
       if (onLevel) onLevel(Math.min(1, level * 9), speaking);
       if (over()) overlap = true; else if (!speaking) overlap = false;
       if (!speaking) {
@@ -99,12 +111,12 @@ const Voice = (() => {
         tried = true;
         early = onEarly(join(blocks));
       }
-      const cut = quiet < END_MS && !(early && early.instant && quiet >= INSTANT_MS);
+      const cut = quiet < endMs && !(early && early.instant && quiet >= INSTANT_MS);
       if (cut && blocks.length * BLOCK_MS < (overlap ? OVER_MS : MAX_MS)) return;
-      const said = blocks, enough = loud >= MIN_SPEECH_MS, during = overlap, ready = early;
-      speaking = false; overlap = false; loud = 0; quiet = 0; blocks = []; early = null; tried = false;
-      if (enough) onSentence(join(said), ready ? { during, cut, early: ready } : { during, cut });
+      end(cut);
     };
+    feed.finish = () => speaking && end(false);
+    return feed;
   }
 
   const STOP_WORDS = ["stop", "cancel", "wait", "ruko", "bas"];
@@ -134,19 +146,20 @@ const Voice = (() => {
     return rest.join(" ");
   }
 
-  // Listens until stop() is called. onText gets each sentence as text.
+  // Listens until stop() is called. onText gets each sentence as text; onEmpty is told when there were no words in one.
   // Talking over a spoken answer silences it, and what was said counts.
-  async function listen({ onText, onLevel, onThinking, onError }) {
+  async function listen({ onText, onLevel, onThinking, onError, onEmpty, endMs }) {
     stop();
     const started = turn;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (started !== turn) { stream.getTracks().forEach((track) => track.stop()); return; }  // stopped while starting
     const context = new AudioContext({ sampleRate: RATE });
-    const mine = { stream, context, node: null };
+    const mine = { stream, context, node: null, feed: null, waiting: 0 };
     mic = mine;
     await context.audioWorklet.addModule("mic-worklet.js");
     if (mic !== mine) { release(mine); return; }  // stopped while starting
+    api("/api/voice/warm", { method: "POST" }).catch(() => {});  // ready by the time the first sentence ends
     mine.node = new AudioWorkletNode(context, "agentd-mic");
     let begun = "", timer = 0;  // the first piece of something said over a spoken answer
     const deliver = (text) => { clearTimeout(timer); begun = ""; if (mic === mine && text) onText(text); };
@@ -157,6 +170,7 @@ const Voice = (() => {
     const feed = sentenceFinder(async (samples, { during, cut, early }) => {
       const saying = spoken.text;
       clearTimeout(timer);
+      mine.waiting += 1;
       if (onThinking) onThinking(true);
       try {
         const { text } = (early && await early.text) || await transcribe(samples);
@@ -167,15 +181,27 @@ const Voice = (() => {
         if (during && cut && said && !isStop(whole)) {  // still talking: wait for the rest
           begun = whole;
           timer = setTimeout(() => deliver(begun), 3500);
-        } else deliver(whole);
+        } else if (whole) deliver(whole);
+        else if (onEmpty && !during) onEmpty();
       } catch (error) { if (mic === mine && onError) onError(error); }
-      finally { if (onThinking) onThinking(false); }
-    }, onLevel, talking, startEarly);
-    mine.node.port.onmessage = (event) => { if (mic === mine) feed(event.data); };
+      finally { mine.waiting -= 1; if (onThinking && mic === mine) onThinking(false); }
+    }, onLevel, talking, startEarly, endMs);
+    mine.feed = feed;
+    mine.node.port.onmessage = (event) => { if (mic === mine && !mine.released) feed(event.data); };
     context.createMediaStreamSource(stream).connect(mine.node);
   }
 
+  // The user is done talking: the microphone goes off, and what was said still arrives at onText.
+  // Returns false when nothing was said.
+  function finish() {
+    if (!mic) return false;
+    release(mic);
+    return Boolean(mic.feed && mic.feed.finish()) || mic.waiting > 0;
+  }
+
   function release(m) {
+    if (m.released) return;
+    m.released = true;
     m.stream.getTracks().forEach((track) => track.stop());  // the microphone light goes off
     if (m.context.state !== "closed") m.context.close();
   }
@@ -243,6 +269,6 @@ const Voice = (() => {
     }
   }
 
-  return { listen, stop, speak, hush, chime, prepare, transcribe, fromWav, afterWake, afterName, isStop, isAllow, isDeny, isBye, sentenceFinder, withoutEcho,
+  return { listen, finish, stop, speak, hush, chime, prepare, transcribe, fromWav, afterWake, afterName, isStop, isAllow, isDeny, isBye, sentenceFinder, withoutEcho,
     get on() { return Boolean(mic); }, get talking() { return talking(); } };
 })();

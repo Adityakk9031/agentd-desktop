@@ -165,3 +165,29 @@ def test_the_installer_ships_the_speech_engine():
     build = (root / "desktop" / "build_runtime.py").read_text(encoding="utf-8")
     assert "voice" in build.split("EXTRAS = ")[1].split("\n")[0] and '"onnx_asr"' in build
     assert "onnx-asr" in (root / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_quiet_words_count_and_the_model_is_woken_after_a_rest(monkeypatch):
+    import numpy as np
+
+    from agentd import voice as speech
+
+    runs = []
+
+    class Engine:
+        def recognize(self, sound, sample_rate, language):
+            runs.append(len(sound))
+            return "open notepad"
+
+    v = speech.Voice()
+    monkeypatch.setattr(v, "status", lambda: {"ready": True})
+    monkeypatch.setattr(v, "_load", lambda: Engine())
+    sound = np.zeros(speech.RATE * 4, dtype=np.float32)
+    assert v.transcribe((sound * 32767).astype("<i2").tobytes())["text"] == ""  # silence: Whisper is not asked
+    sound[speech.RATE:speech.RATE * 3 // 2] = 0.006  # half a second of soft speech in four seconds
+    assert v.transcribe((sound * 32767).astype("<i2").tobytes())["text"] == "open notepad"
+    v.warm()
+    assert len(runs) == 1  # just used: nothing to wake up
+    v._used -= speech.IDLE + 1
+    v.warm()
+    assert len(runs) == 2

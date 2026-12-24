@@ -194,7 +194,7 @@ function drawTray() {
 // ------------------------------------------------------------------ hands-free
 // "Hey agentd" opens the bar. Off until the user turns it on; the listener rests while the bar itself listens.
 
-const handsFree = { on: false, error: "", stop: null };
+const handsFree = { on: false, error: "", stop: null, chatUntil: 0 };  // chatUntil: the chat box has the microphone
 const WAKE_ERRORS = {
   microphone: "No microphone could be used. Connect one, or allow it in Windows Settings, Privacy & security, Microphone.",
   missing: "Voice needs more packages: pip install agentd-desktop[voice]",
@@ -236,13 +236,14 @@ async function setHandsFree(on) {
 const handsFreeState = () => ({ possible: isWindows, on: handsFree.on, error: handsFree.error });
 
 async function woken({ more, wav }) {
-  if (!barWindow || !handsFree.stop) return;  // turned off, or the bar was opened meanwhile
+  if (!barWindow || !handsFree.stop || Date.now() < handsFree.chatUntil) return;  // turned off, the bar was opened meanwhile, or said to the chat box
   openBar();
   await barWindow.webContents.executeJavaScript(`barWoken(${JSON.stringify({ more, wav })})`, true);
 }
 
 const fromMain = (event) => mainWindow && event.sender === mainWindow.webContents;
 ipcMain.handle("hands-free:get", (event) => (fromMain(event) ? handsFreeState() : null));
+ipcMain.on("mic:in-use", (event, on) => { if (fromMain(event)) handsFree.chatUntil = Date.now() + (on ? 120_000 : 3000); });  // what it heard arrives a little later
 ipcMain.handle("hands-free:set", (event, on) => (fromMain(event) ? setHandsFree(on) : null));
 
 function sayItStays() {  // once, so nobody wonders where it went

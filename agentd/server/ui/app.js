@@ -486,38 +486,85 @@ $("composer").addEventListener("submit", async (event) => {
 
 // --------------------------------------------------------------------- voice
 
-function micOff() {
+const shellApp = window.agentdApp;  // only in the desktop app on Windows
+
+const MIC_SILENT_MS = 8000, MIC_OFF_MS = 30000;  // say that nothing is heard; then switch off
+let micWatch = 0, micProblem = 0;
+
+// One line above the buttons says what the microphone is doing
+function micHint(text, problem = false) {
+  clearTimeout(micProblem);
+  $("mic-hint").textContent = text;
+  $("mic-hint").hidden = !text;
+  $("mic-hint").classList.toggle("fail", problem);
+  if (problem) micProblem = setTimeout(() => micHint(""), 12000);
+}
+
+function micOff(problem = "") {
+  clearInterval(micWatch);
   Voice.stop();
   $("mic").classList.remove("on", "busy");
   $("mic").title = "Talk to agentd";
+  micHint(problem, Boolean(problem));
+  if (shellApp) shellApp.micInUse(false);
 }
 
 async function micOn() {
   Voice.hush();
-  const status = await api("/api/voice");
-  if (!status.ready) return openVoice();
   $("mic").classList.add("on");
-  $("mic").title = "Listening. Click to stop.";
+  $("mic").title = "Listening. Click when you are done.";
+  micHint("Starting the microphone…");
+  let speaking = false, heardAt = Date.now(), said = "";
+  const tell = (text) => { if (text !== said) micHint(said = text); };
   try {
+    const status = await api("/api/voice");
+    if (!status.ready) { micOff(); return openVoice(); }
+    if (shellApp) shellApp.micInUse(true);  // "Hey agentd" must not open the bar as well
     await Voice.listen({
-      onLevel: (level) => $("mic").style.setProperty("--level", level.toFixed(2)),
-      onThinking: (busy) => $("mic").classList.toggle("busy", busy),
-      onError: (error) => { micOff(); addMessage("agent error", el("div", { class: "body" }, error.message)); },
+      endMs: 1300,  // people pause to think while they give a task
+      onLevel: (level, talking) => {
+        $("mic").style.setProperty("--level", level.toFixed(2));
+        speaking = talking;
+        if (talking) heardAt = Date.now();
+      },
+      onThinking: (busy) => { $("mic").classList.toggle("busy", busy); heardAt = Date.now(); },
+      onError: (error) => micOff(error.message),
+      onEmpty: () => micOff(MIC_UNCLEAR),
       onText: (text) => {  // one sentence, then it is sent
-        if (running && Voice.isStop(text)) { micOff(); running.abort(); return; }
         micOff();
-        taskInput.value = (taskInput.value.trim() + " " + text).trim();
+        if (running && Voice.isStop(text)) { running.abort(); return; }
+        const task = Voice.afterWake(text).rest;  // "Hey agentd, ..." is not part of the task
+        if (!task) return;
+        taskInput.value = (taskInput.value.trim() + " " + task).trim();
         $("composer").requestSubmit();
       },
     });
+    if (!Voice.on) return;  // switched off while starting
+    heardAt = Date.now();
+    clearInterval(micWatch);
+    micWatch = setInterval(() => {
+      const silent = Date.now() - heardAt;
+      if ($("mic").classList.contains("busy")) tell("Turning your words into text…");
+      else if (speaking) tell("Hearing you… pause or click the microphone when you are done.");
+      else if (silent > MIC_OFF_MS) micOff("I heard nothing, so the microphone is off.");
+      else if (silent > MIC_SILENT_MS) tell("I can’t hear you. Speak closer, or check the microphone in Windows Settings, System, Sound.");
+      else tell("Listening… say your task.");
+    }, 150);
   } catch (error) {
-    micOff();
-    const why = error.name === "NotAllowedError" ? "agentd may not use the microphone. Allow it in Windows Settings, Privacy & security, Microphone."
-      : error.name === "NotFoundError" ? "No microphone was found." : error.message;
-    addMessage("agent error", el("div", { class: "body" }, why));
+    micOff(error.name === "NotAllowedError" ? "agentd may not use the microphone. Allow it in Windows Settings, Privacy & security, Microphone."
+      : error.name === "NotFoundError" ? "No microphone was found."
+      : error.name === "NotReadableError" ? "The microphone could not be started. Another app may be using it." : error.message);
   }
 }
-$("mic").addEventListener("click", () => (Voice.on ? micOff() : micOn()));
+const MIC_UNCLEAR = "I could not make out any words. Try again, a little louder.";
+
+// The second click means "I am done": what was said is sent
+$("mic").addEventListener("click", () => {
+  if (!$("mic").classList.contains("on")) return micOn();
+  if (!Voice.on) return micOff();  // still starting
+  if (!Voice.finish()) return micOff("I heard nothing. Click the microphone, then speak.");
+  $("mic").classList.add("busy");
+});
 
 async function openVoice() {
   $("voice-language").value = store.get("agentd.voice.language", "");
@@ -536,7 +583,6 @@ function showVoice(status) {
   else if (chosen.ready) note("voice-status", "ok", "Voice is on. Click the microphone and speak.");
 }
 $("voice-open").addEventListener("click", openVoice);
-const shellApp = window.agentdApp;  // only in the desktop app on Windows
 async function showHandsFree() {
   const state = shellApp ? await shellApp.handsFree() : { possible: false };
   for (const id of ["hands-free-row", "hands-free-note"]) $(id).hidden = !state.possible;

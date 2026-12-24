@@ -1027,3 +1027,14 @@ that depend on Windows' speech settings (Jiwa #18). Tested agentd against these.
 - An order form was filled in and stopped at "Submit order" at full access.
 
 Not solved: the wake words under a second voice as loud as the user's.
+
+## 23. The microphone in the chat box
+
+Reported by the user as "not working". A second click, which most people use to say
+"I am done", threw away what had been said; nothing on the screen told listening from
+working; no words, or an error before the start, showed nothing at all. Now a second
+click sends it, one line says what is happening, and every way it can fail is said.
+A pause of up to 1.3 s does not end a task, a steady fan does not keep it waiting,
+softer words count, and the model is woken when the microphone is clicked.
+Tried with the real microphone and speakers of the laptop. Speech so soft that it is
+below the room's noise cannot be read with any microphone setting; it says so.

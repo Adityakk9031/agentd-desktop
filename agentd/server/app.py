@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import os
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -677,6 +678,15 @@ async def voice_prepare(request: VoiceSetup):
     except VoiceError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return voice.status()
+
+
+@app.post("/api/voice/warm")
+async def voice_warm():
+    """The microphone was switched on: get the speech model ready while the user talks."""
+    from agentd.voice import voice
+
+    threading.Thread(target=voice.warm, name="agentd-voice-warm", daemon=True).start()
+    return {"ok": True}
 
 
 @app.post("/api/voice/transcribe")
