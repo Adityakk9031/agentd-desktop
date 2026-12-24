@@ -46,7 +46,9 @@ SECRET_FIELD = re.compile(r"(pass(word|code)?|pwd|otp|one[-_ ]?time|cvv|cvc|card
 
 # One snapshot line: "- role "name" [attr] [ref=e5]: value"
 _LINE = re.compile(r'^(?P<indent>\s*)-\s+(?P<role>[A-Za-z]+)(?:\s+(?P<name>"(?:\\.|[^"\\])*"))?(?P<rest>.*)$')
-_REF = re.compile(r"\[ref=(e\d+)\]")
+# Refs are e5, or f1e5 on later pages and inside frames (newer Playwright versions)
+_REF_NAME = r"(?:f\d+)?e\d+"
+_REF = re.compile(rf"\[ref=({_REF_NAME})\]")
 _IS_SECRET_JS = """el => el.type === 'password' ||
   /pass|pwd|otp|one.?time|cvv|cvc|card|pin\\b|security.?code|upi/i.test(
     [el.name, el.id, el.autocomplete, el.placeholder, el.getAttribute('aria-label')].filter(Boolean).join(' '))"""
@@ -261,7 +263,7 @@ def _ref(value: Any) -> str:
     text = str(value).strip().strip("[]").replace("ref=", "")
     if re.fullmatch(r"\d+", text):
         text = "e" + text
-    if not re.fullmatch(r"e\d+", text):
+    if not re.fullmatch(_REF_NAME, text):
         raise ValueError(f"'{value}' is not a ref. Use a value like e8 from browser_read.")
     return text
 
@@ -439,11 +441,14 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
         return f"Filled in the saved login for {login['site']} (user {login['username']}). Now click the sign-in button."
 
     async def wait_for_user(what_to_do: str) -> str:
-        """Ask the user to do something themselves in the browser window (sign in, enter a password or payment detail, solve a check), and wait until they say it is done."""
-        done = await gate.request("handoff", f"Your turn in the browser: {what_to_do}",
-                                  "Do this in the browser window, then press the button to let the agent continue.", force=True)
+        """Ask the user to do something themselves in the browser or an app (sign in, enter a password or payment detail, solve a check), and wait until they say it is done."""
+        there = session().open
+        done = await gate.request("handoff", f"Your turn{' in the browser' if there else ''}: {what_to_do}",
+                                  f"Do this {'in the browser window' if there else 'yourself'}, then press the button to let the agent continue.", force=True)
         if not done:
             return "The user did not do this. Stop and tell them what is left."
+        if not session().open:  # it was about an app: do not open a browser for it
+            return "The user says it is done. Look at the window again before you go on."
         return "The user says it is done.\n\n" + await _describe(await session().page())
 
     functions = [browser_open, browser_read, browser_click, browser_type, browser_select, browser_press,

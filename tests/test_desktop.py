@@ -62,10 +62,14 @@ def notepad():
         pytest.skip("Notepad did not open")
     yield path, name
     desktop.worker().window = None
-    for control in auto.GetRootControl().GetChildren():  # close only our own test window
+    for control in auto.GetRootControl().GetChildren():  # close only our own test tab; Notepad brings back the tabs of a closed window
         if name in (control.Name or ""):
             try:
-                control.GetWindowPattern().Close()
+                control.SetActive()
+                time.sleep(0.3)
+                if name in (auto.GetForegroundControl().GetTopLevelControl().Name or ""):
+                    auto.SendKeys("{Ctrl}s", waitTime=0.6)  # into the temporary file, so it does not ask
+                    auto.SendKeys("{Ctrl}w", waitTime=0.4)
             except Exception:
                 pass
     time.sleep(1)

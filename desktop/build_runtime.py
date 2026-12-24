@@ -63,7 +63,7 @@ def main() -> int:
             "--collect-data", "agentd", "--hidden-import", "agentd.server.app"]
     for package in COLLECT + [p for p in OPTIONAL if importlib.util.find_spec(p)]:
         args += ["--collect-submodules", package]
-    for package in ("playwright", "uiautomation", "certifi", "tiktoken", "onnx_asr"):
+    for package in ("playwright", "uiautomation", "certifi", "tiktoken", "onnx_asr", "docx"):
         if importlib.util.find_spec(package):
             args += ["--collect-data", package]
     if importlib.util.find_spec("sherpa_onnx"):  # its own copy of onnxruntime must stay beside it

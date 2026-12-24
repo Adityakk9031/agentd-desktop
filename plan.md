@@ -1066,3 +1066,23 @@ on its own site, and stays connected; what reads runs, what changes asks.
 Tested against a real sign-in server on this computer: first sign-in, restart, expiry,
 revoked, refused, and a stranger calling the return address. Not tried with a real
 account at the listed apps.
+
+## 25. Testing the installed app harder (2026-12-25)
+
+About 25 tasks with Claude Sonnet, medium effort, against the installed program with
+its own data folder. Files, web, memory, Hindi, team, planted orders, protected files,
+passwords and look-alike sites held. What broke, now fixed and covered by tests:
+
+- **Windows' Save dialog**: text set in one go shows in the box, but the dialog keeps
+  the name it suggested, so "Save" was about to write over another file. Dialogs now get
+  key presses, their buttons are pressed without waiting (waiting jams the dialog when
+  it opens another question), and the approval card shows what the dialog asks.
+- **Second page in the browser**: newer Playwright numbers elements f1e5 there. Clicks
+  were refused, and a password box in a frame was not recognised, so its text reached
+  the model. The browser tests now also run with the libraries the installer bundles.
+- **PDF, Word, Excel, PowerPoint** could only be read when the computer happened to have
+  other programs for it. Now built in, with making and changing Word and Excel files.
+- **Forgetting** removed the note but not the earlier conversations that held the same fact.
+- **Hindi** (and every other non-English alphabet) was invisible to memory search.
+- Searching a log for the word "shutdown" was refused; searching inside files skipped
+  those over 2 MB without saying so, and told whether a word is in a protected file.

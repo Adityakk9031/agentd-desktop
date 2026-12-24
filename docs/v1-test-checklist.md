@@ -22,6 +22,11 @@ with the time it happened (the audit log keeps every approval).
       asking which one (the task journal carries the step).
 - [ ] "What is taking up space in my Downloads folder?" → an answer with
       sizes, no approval needed (only looking).
+- [ ] "What does this say?" with the path of a PDF, a Word file and an Excel file.
+- [ ] "Make an Excel file of my expenses: rent 12000, food 6500, with a total"
+      → budget opens in Excel or Google Sheets, and the total is a formula.
+- [ ] "Remember that my sister is Meera", then "forget my sister's name", then in
+      a new chat "what is my sister's name?" → it does not know.
 - [ ] Stop button stops a long task.
 
 ## 3. Access levels
@@ -34,6 +39,9 @@ with the time it happened (the audit log keeps every approval).
 ## 4. Desktop apps
 - [ ] "Open Notepad and write a shopping list" → an orange frame appears
       around Notepad while the agent types, and goes away after.
+- [ ] "Write a list in Notepad and save it as list.txt on my Desktop" → the file is
+      there under that name; when Windows asks whether to replace a file, the
+      card shows that question.
 - [ ] "Open Paint and draw a circle" → the agent uses screenshots with the
       position grid (Paint's canvas has no buttons to read).
 - [ ] The agent cannot control the agentd window itself or a password manager.

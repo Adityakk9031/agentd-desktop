@@ -244,10 +244,10 @@ async def test_elements_that_appear_after_an_action_are_marked_new(page):
     tools = {t.name: t for t in browser.build_browser_tools(ActionGate(mode="auto"))}
     listing = await tools["browser_read"].ainvoke({})
     assert "[new]" not in listing  # nothing is new on the first look
-    add = re.search(r'button "Add to cart" \[ref=(e\d+)\]', listing).group(1)
+    add = re.search(r'button "Add to cart" \[ref=((?:f\d+)?e\d+)\]', listing).group(1)
 
     after = await tools["browser_click"].ainvoke({"ref": add})
 
-    assert re.search(r'button "Checkout" \[ref=e\d+\].*\[new\]', after)
+    assert re.search(r'button "Checkout" \[ref=(?:f\d+)?e\d+\].*\[new\]', after)
     assert "1 new element(s)" in after
     assert not re.search(r'Add to cart" .*\[new\]', after)  # what was already there is not marked

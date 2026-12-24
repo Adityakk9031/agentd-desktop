@@ -23,7 +23,8 @@ from typing import List, Optional
 import httpx
 from langchain_core.tools import StructuredTool
 
-from agentd.computer.safety import Blocked, check_command, check_url, resolve_path, workspace
+from agentd.computer.documents import MAKERS, NOT_TEXT, READERS, DocumentError, edit_document, make_document, read_document
+from agentd.computer.safety import Blocked, check_command, check_url, is_protected, resolve_path, workspace
 from agentd.safety.gate import ActionGate
 
 MAX_READ = 24_000
@@ -57,6 +58,33 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n...[cut: {len(text) - limit} more characters]"
 
 
+MAX_SEARCHED = 50_000_000  # bytes; larger files are not searched for text
+SHOWN_LINES = 5
+
+
+def _matching_lines(file: Path, needle: str) -> List[str]:
+    """The first lines of a file that contain the words, with their line numbers. Reads line by line, so long logs are fine."""
+    found: List[str] = []
+    if file.suffix.lower() in READERS:
+        source = enumerate(read_document(file).splitlines(), 1)
+        for number, line in source:
+            if needle in line.lower():
+                found.append(f"  {number}: {line.strip()[:200]}")
+                if len(found) == SHOWN_LINES:
+                    break
+        return found
+    with file.open(encoding="utf-8", errors="ignore") as handle:
+        for number, line in enumerate(handle, 1):
+            if number == 1 and "\x00" in line[:2000]:
+                return []
+            if needle in line.lower():
+                found.append(f"  line {number}: {line.strip()[:200]}")
+                if len(found) == SHOWN_LINES:
+                    found.append("  (there may be more in this file)")
+                    break
+    return found
+
+
 def _safe(func):
     """Turn Blocked and ordinary errors into a message the agent can read."""
     @functools.wraps(func)  # keeps the signature, which defines the tool's arguments
@@ -65,6 +93,8 @@ def _safe(func):
             return await func(*args, **kwargs)
         except Blocked as exc:
             return f"BLOCKED: {exc}"
+        except DocumentError as exc:
+            return f"ERROR: {exc}"
         except Exception as exc:
             return f"ERROR: {type(exc).__name__}: {exc}"
     return wrapper
@@ -84,19 +114,26 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         return f"{folder}\n" + ("\n".join(lines) or "(empty)")
 
     @_safe
-    async def read_file(path: str) -> str:
-        """Read a text file on this computer and return its contents."""
+    async def read_file(path: str, start: int = 0) -> str:
+        """Read a file on this computer and return its text: text files, PDF, Word (.docx), Excel (.xlsx) and PowerPoint (.pptx). Long files come in parts: give `start` to read on from that character."""
         file = resolve_path(path)
         if not file.is_file():
             return f"ERROR: '{file}' is not a file."
-        data = await asyncio.to_thread(file.read_bytes)
-        if b"\x00" in data[:2000]:
-            return f"'{file.name}' is not a text file ({len(data)} bytes)."
-        return _clip(data.decode("utf-8", errors="replace"), MAX_READ)
+        if file.suffix.lower() in READERS:
+            text = await asyncio.to_thread(read_document, file)
+        else:
+            data = await asyncio.to_thread(file.read_bytes)
+            if b"\x00" in data[:2000]:
+                return f"'{file.name}' is not a text file ({len(data)} bytes)."
+            text = data.decode("utf-8", errors="replace")
+        start = max(0, int(start))
+        part = text[start:start + MAX_READ]
+        left = len(text) - start - len(part)
+        return part + (f"\n...[cut: {left} more characters; read on with start={start + len(part)}, or use search_files to find the lines you need]" if left > 0 else "")
 
     @_safe
     async def search_files(name_pattern: str = "*", containing: str = "", path: str = ".") -> str:
-        """Find files under a folder by name pattern (e.g. *.pdf) and, optionally, by text they contain."""
+        """Find files under a folder by name pattern (e.g. *.pdf) and, optionally, by text they contain. For text it also gives the first matching lines."""
         root = resolve_path(path)
 
         def scan() -> List[str]:
@@ -104,6 +141,7 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
 
             hits: List[str] = []
             needle = containing.lower()
+            skipped = unread = 0
             deadline = _time.monotonic() + 20  # a search of a whole drive must not hang the task
             seen = 0
             for folder, dirs, files in os.walk(root):
@@ -117,14 +155,30 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
                         continue
                     full = Path(folder) / name
                     if needle:
-                        try:
-                            if full.stat().st_size > 2_000_000 or needle not in full.read_text(encoding="utf-8", errors="ignore").lower():
-                                continue
-                        except OSError:
+                        if _time.monotonic() > deadline:  # reading many PDFs takes long
+                            hits.append("[stopped searching after 20 seconds; search a smaller folder or a narrower name for complete results]")
+                            return hits
+                        if is_protected(full):  # not even whether the words are in it
                             continue
-                    hits.append(str(full))
+                        try:
+                            if full.stat().st_size > MAX_SEARCHED:
+                                skipped += 1
+                                continue
+                            lines = _matching_lines(full, needle)
+                        except (OSError, DocumentError):
+                            unread += 1
+                            continue
+                        if not lines:
+                            continue
+                        hits.append("\n".join([str(full)] + lines))
+                    else:
+                        hits.append(str(full))
                     if len(hits) >= 100:
                         return hits
+            if skipped:
+                hits.append(f"[{skipped} very large file(s) were not searched for the text]")
+            if unread:
+                hits.append(f"[{unread} file(s) could not be opened to search them]")
             return hits
 
         found = await asyncio.to_thread(scan)
@@ -132,28 +186,43 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
 
     @_safe
     async def write_file(path: str, content: str) -> str:
-        """Create a file or replace its contents. Asks the user first."""
+        """Create a file or replace its contents. Asks the user first. Also makes real Office files: for .xlsx give the rows as CSV (formulas like =SUM(B2:B4) work, the first row is the heading); for .docx give Markdown (# headings, - lists, **bold**, | tables |)."""
         file = resolve_path(path, writing=True)
+        kind = file.suffix.lower()
+        if kind in NOT_TEXT:
+            return f"ERROR: text cannot be saved as a {kind} file; it would not open. For Office files use .docx or .xlsx."
         action = "Replace" if file.exists() else "Create"
         if not await gate.request("write", f"{action} file {file}", _clip(content, 3000)):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
         file.parent.mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(file.write_text, content, "utf-8")
+        if kind in MAKERS:
+            await asyncio.to_thread(make_document, file, content)
+        else:
+            await asyncio.to_thread(file.write_text, content, "utf-8")
         return f"Saved {file} ({len(content)} characters)."
 
     @_safe
     async def edit_file(path: str, find: str, replace_with: str) -> str:
-        """Change part of a text file: replace the exact text `find` with `replace_with`. Asks the user first."""
+        """Change part of a text, Word (.docx) or Excel (.xlsx) file: replace the exact text `find` with `replace_with`. The rest, with its formatting, stays. Asks the user first."""
         file = resolve_path(path, writing=True)
         if not file.is_file():
             return f"ERROR: '{file}' is not a file."
-        text = file.read_text(encoding="utf-8")
-        count = text.count(find)
+        if not find:
+            return "ERROR: give the text to find."
+        office = file.suffix.lower() in (".docx", ".xlsx", ".xlsm")
+        if office:
+            count = await asyncio.to_thread(edit_document, file, find, replace_with)
+        else:
+            text = file.read_text(encoding="utf-8")
+            count = text.count(find)
         if count != 1:
             return f"ERROR: the text to find appears {count} times; it must appear exactly once."
         if not await gate.request("write", f"Edit file {file}", f"- {_clip(find, 1200)}\n+ {_clip(replace_with, 1200)}"):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
-        await asyncio.to_thread(file.write_text, text.replace(find, replace_with), "utf-8")
+        if office:
+            await asyncio.to_thread(edit_document, file, find, replace_with, True)
+        else:
+            await asyncio.to_thread(file.write_text, text.replace(find, replace_with), "utf-8")
         return f"Edited {file}."
 
     @_safe
@@ -246,17 +315,22 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
 
     @_safe
     async def forget(text: str) -> str:
-        """Delete saved notes that contain this text, when the user asks you to forget something or a note is wrong."""
+        """Delete what you saved that contains this text: your notes, and earlier conversations that mention it. Use it when the user asks you to forget something or a note is wrong. Give the name or word itself (for example the person's name), and call it again for each other word that would still give it away."""
+        from agentd.runtime.recall import forget_conversations
+
         needle = (text or "").strip().lower()
         path = memory_file()
-        if len(needle) < 3 or not path.is_file():
+        if len(needle) < 2:
             return "Nothing was forgotten: give a few words from the note."
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() else []
         kept = [line for line in lines if not (line.startswith("- ") and needle in line.lower())]
         removed = len(lines) - len(kept)
         if removed:
             path.write_text("".join(kept), encoding="utf-8")
-        return f"Forgot {removed} note(s)." if removed else f"No note contains '{text}'."
+        talks = await asyncio.to_thread(forget_conversations, needle)
+        if not removed and not talks:
+            return f"Nothing you saved contains '{text}'."
+        return f"Forgot {removed} note(s) and {talks} earlier conversation(s)."
 
     functions = [list_files, read_file, search_files, write_file, edit_file, run_command, fetch_url, web_search,
                  open_on_computer, remember, search_memory, forget]

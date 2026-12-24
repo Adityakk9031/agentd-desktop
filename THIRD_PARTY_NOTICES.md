@@ -21,6 +21,14 @@ earlier conversations before each turn, and save_skill in
 agentd/runtime/skills.py follows Hermes Agent's /learn. No code was copied
 from either project.
 
+## Documents
+
+agentd/computer/documents.py reads and makes PDF, Word and Excel files with
+pypdf (https://github.com/py-pdf/pypdf, BSD 3-Clause License),
+openpyxl (https://foss.heptapod.net/openpyxl/openpyxl, MIT License) and
+python-docx (https://github.com/python-openxml/python-docx, MIT License), which uses
+lxml (https://github.com/lxml/lxml, BSD 3-Clause License).
+
 ## Connected apps
 
 agentd/tools/ uses the MCP Python SDK (https://github.com/modelcontextprotocol/python-sdk,

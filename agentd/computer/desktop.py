@@ -253,9 +253,58 @@ def _label(control) -> str:
     return re.sub(r"\s+", " ", (control.Name or control.ControlTypeName or "").strip())[:80]
 
 
+def _dialog_of(control):
+    """The Windows dialog (Save, Open, Print, "Do you want to replace it?") this control is in, or None."""
+    try:
+        for _ in range(12):
+            if control is None or control.ClassName == "#32770":
+                return control
+            control = control.GetParentControl()
+    except Exception:
+        pass
+    return None
+
+
+def _question(control) -> str:
+    """What a Windows question box asks, so the user approves "Yes" knowing to what."""
+    dialog, found = _dialog_of(control), []
+
+    def look(parent, depth: int):
+        for child in parent.GetChildren() if depth < 5 else ():
+            if child.ControlTypeName == "TextControl" and child.AutomationId in ("MainInstruction", "ContentText", "65535") and child.Name:
+                found.append(re.sub(r"\s+", " ", child.Name).strip())
+            elif child.ClassName != "#32770":
+                look(child, depth + 1)
+
+    try:
+        if dialog is not None:
+            look(dialog, 0)
+    except Exception:
+        pass
+    return " ".join(found)[:300]
+
+
+def _press_in_dialog(control) -> None:
+    """Press a button of a Windows dialog without waiting for it. The usual way waits until the press has been dealt
+    with, and when that opens another question ("already exists, replace it?") both the dialog and agentd are stuck."""
+    import ctypes
+
+    handle = control.NativeWindowHandle
+    if handle and control.ControlTypeName == "ButtonControl":
+        control.SetFocus()  # a dialog that is not active may ignore the press
+        ctypes.windll.user32.PostMessageW(handle, 0x00F5, 0, 0)  # BM_CLICK
+    else:
+        control.Click(simulateMove=False, waitTime=0.3)
+
+
 def _click(ref: str) -> str:
     control = _control(ref)
     _check_window(control.GetTopLevelControl())
+    if _dialog_of(control) is not None:
+        label = _label(control)  # the button may be gone afterwards
+        _press_in_dialog(control)
+        time.sleep(0.8)
+        return f'Clicked "{label}".'
     try:
         invoke = control.GetInvokePattern()
         if invoke:
@@ -314,8 +363,11 @@ def _type(ref: str, text: str, press_enter: bool) -> str:
     _check_window(control.GetTopLevelControl())
     if _is_secret(control):
         raise Blocked("This is a password or security box. The agent may not type into it; ask the user with wait_for_user.")
+    # A Windows dialog shows text set in one go but goes on using the old one: "Save" would then write over
+    # the file it had suggested. It only takes in key presses.
+    dialog = _dialog_of(control) is not None
     try:
-        pattern = control.GetValuePattern()
+        pattern = None if dialog else control.GetValuePattern()
         done = bool(pattern and not pattern.IsReadOnly and pattern.SetValue(text.replace("\n", "\r\n")))
         missing = _arrived(control, text) if done else ""
     except Exception:
@@ -638,7 +690,8 @@ def _plan_steps(steps: List[DesktopStep]) -> List[str]:
             label = _label(_control(step.ref))
             if PURCHASE.search(label):
                 raise ValueError(f'Step {number} clicks "{label}", which may pay or order. Do that on its own with desktop_click.')
-            lines.append(f'{number}. Click "{label}"')
+            asks = _question(_control(step.ref))
+            lines.append(f'{number}. Click "{label}"' + (f': "{asks}"' if asks else ""))
         elif step.action == "type":
             control = _control(step.ref)
             if _is_secret(control):
@@ -783,8 +836,10 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         if PURCHASE.search(label):
             if not await gate.request("purchase", f'Click "{label}" in {window}', "This may place an order or take a payment.", force=True):
                 return "The user did not approve this. Do not click it; tell them it is ready for them to finish."
-        elif not await ask(f'Click "{label}" in {window}'):
-            return "The user declined this action. Do not try it again; tell them what you wanted to do."
+        else:
+            asks = await w.run(_question, control)
+            if not await ask(f'Click "{label}" in {window}' + (f': "{asks}"' if asks else "")):
+                return "The user declined this action. Do not try it again; tell them what you wanted to do."
         result = await framed(_click, ref)
         return result + "\n\n" + await w.run(_snapshot)
 

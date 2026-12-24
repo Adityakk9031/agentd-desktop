@@ -96,7 +96,7 @@ async def on_site(page, url):
 def refs(listing):
     def ref(label):
         line = next(line for line in listing.splitlines() if label in line and "[ref=" in line)
-        return re.search(r"\[ref=(e\d+)\]", line).group(1)
+        return re.search(r"\[ref=((?:f\d+)?e\d+)\]", line).group(1)
     return ref
 
 

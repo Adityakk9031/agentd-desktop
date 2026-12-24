@@ -29,12 +29,17 @@ RECALL_NOTES = 4
 RECALL_CONVERSATIONS = 3
 RECALL_CHARS = 4000
 
-_WORD = re.compile(r"[a-z0-9][a-z0-9'_-]{2,}")
+# Letters of any language. Hindi and other Indian vowel signs are not "letters" to Python, so they are named here;
+# without them a Hindi word falls apart, and without other alphabets nothing said in them was ever found again.
+_LETTER = r"[^\W_]|[\u0300-\u036f\u0900-\u0963\u0966-\u0dff\u200c\u200d]"
+_WORD = re.compile(rf"(?:{_LETTER})(?:{_LETTER}|['_-])+")
 _STOP = set("""the and for are but not you your yours with this that from have has had was were will would can could
 should what when where which who whom why how all any each few more most other some such than too very just into
 about over again then once here there them they their our ours out off only own same also been being does did doing
 please thanks thank make made want need like know tell give find show get got let its it's i'm you're don't can't
-today yesterday tomorrow now new one two use using""".split())
+today yesterday tomorrow now new one two use using
+का की के को से में पर है हैं था थी थे और या यह ये वह वो मैं मेरा मेरी मेरे मुझे हम आप तुम क्या कब कहाँ कहां कौन कैसे क्यों कितना कितने
+एक भी तो ही ने कर करो करना करके दो बताओ बता गया गई हो हुआ नहीं इस उस कि जो""".split())
 
 
 def conversations_file() -> Path:
@@ -42,7 +47,8 @@ def conversations_file() -> Path:
 
 
 def _words(text: str) -> List[str]:
-    return [w.strip("'_-") for w in _WORD.findall((text or "").lower()) if w not in _STOP]
+    words = (w.strip("'_-") for w in _WORD.findall((text or "").lower()))
+    return [w for w in words if w not in _STOP and (len(w) > 2 or not w.isascii())]
 
 
 def save_conversation(task: str, answer: str, steps: str = "") -> None:
@@ -63,6 +69,28 @@ def save_conversation(task: str, answer: str, steps: str = "") -> None:
     if path.stat().st_size > 3_000_000:  # keep the file small: drop the oldest
         lines = path.read_text(encoding="utf-8").splitlines()[-MAX_CONVERSATIONS:]
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def forget_conversations(needle: str) -> int:
+    """Delete the kept conversations that mention this. Returns how many."""
+    path = conversations_file()
+    if not path.is_file():
+        return 0
+    needle, kept, gone = needle.lower(), [], 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            entry = json.loads(line)
+            found = needle in " ".join(str(v) for v in entry.values()).lower()
+        except (ValueError, AttributeError):
+            found = needle in line.lower()
+        gone += found
+        if not found:
+            kept.append(line)
+    if gone:
+        draft = path.with_suffix(".tmp")
+        draft.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+        draft.replace(path)
+    return gone
 
 
 def _conversations() -> List[Dict[str, str]]:

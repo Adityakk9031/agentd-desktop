@@ -43,7 +43,7 @@ def tools(gate):
 
 def ref_of(listing: str, label: str) -> str:
     line = next(line for line in listing.splitlines() if label in line and "[ref=" in line)
-    return re.search(r"\[ref=(e\d+)\]", line).group(1)
+    return re.search(r"\[ref=((?:f\d+)?e\d+)\]", line).group(1)
 
 
 async def answer(gate, decision):
@@ -179,3 +179,23 @@ async def test_the_agent_is_told_whether_something_plays(page):
     await page.evaluate("""() => { const v = document.createElement('video'); document.body.append(v);
       for (const [k, x] of Object.entries({readyState: 4, duration: 125, currentTime: 61, paused: false})) Object.defineProperty(v, k, {value: x}); }""")
     assert "Player: playing at 1:01 of 2:05" in await tools(ActionGate())["browser_read"].ainvoke({})
+
+
+@pytest.mark.asyncio
+async def test_later_pages_and_frames_work_like_the_first(page, tmp_path, monkeypatch):
+    """Newer browser libraries number the elements of a second page f1e5 instead of e5."""
+    (tmp_path / "inner.html").write_text("<button onclick=\"this.textContent='Pressed inside'\">Inside</button>"
+                                         "<input type=password value=hunter-two aria-label=Password>", encoding="utf-8")
+    for name in ("one", "two", "three"):
+        (tmp_path / f"{name}.html").write_text(
+            f"<title>{name}</title><input type=password aria-label=Password value=secret-{name}><input aria-label=City value=Pune>"
+            f"<button onclick=\"document.title='pressed {name}'\">Go {name}</button><iframe src=inner.html></iframe>", encoding="utf-8")
+    monkeypatch.setattr(browser, "_check_landed", lambda page: None)  # local files are off limits for the agent
+    use = tools(ActionGate(mode="auto"))
+    for name in ("one", "two", "three"):
+        await page.goto((tmp_path / f"{name}.html").as_uri())
+        listing = await use["browser_read"].ainvoke({})
+        assert "Pune" in listing and f"secret-{name}" not in listing and "hunter-two" not in listing
+        clicked = await use["browser_click"].ainvoke({"ref": ref_of(listing, f"Go {name}")})
+        assert "ERROR" not in clicked and await page.title() == f"pressed {name}"
+        assert "Pressed inside" in await use["browser_click"].ainvoke({"ref": ref_of(clicked, "Inside")})

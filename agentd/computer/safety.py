@@ -27,6 +27,10 @@ _SECRET_FILE = re.compile(
 _BROWSER_PROFILE = re.compile(r"(google[\\/]chrome|microsoft[\\/]edge|bravesoftware|mozilla[\\/]firefox)[\\/]", re.IGNORECASE)
 _SYSTEM_WRITE = re.compile(r"^(c:[\\/](windows|program files|program files \(x86\)|programdata)|/(etc|usr|bin|sbin|boot|sys|proc|dev|system|library)(/|$))", re.IGNORECASE)
 
+_POWER = r"\b(shutdown|restart-computer|stop-computer|reboot|halt|poweroff)\b"
+# Words somebody looks for: the quoted text right after a search, like Select-String -Pattern 'error|shutdown'
+_SEARCHED = re.compile(r"""((?:-(?:[ci]?(?:not)?(?:match|like)|pattern)|\b(?:select-string|sls|findstr|grep))(?:\s+-\w+)*\s+)('[^']*'|"[^"$`]*")""", re.IGNORECASE)
+
 # Commands that are destructive, change the system, or dig for secrets
 _BAD_COMMANDS = [
     (r"\bformat(\.com)?\s+[a-z]:", "formatting a drive"),
@@ -34,7 +38,7 @@ _BAD_COMMANDS = [
     (r"\bdd\b.*\bof=/dev/", "writing to a raw disk"),
     (r"\brm\s+(-\w+\s+)*-\w*[rf]\w*\s+(-\w+\s+)*(/|~|\$home|[a-z]:[\\/]?)(\s|$|\*)", "deleting a whole drive or home folder"),
     (r"\b(remove-item|rmdir|rd|del|erase)\b[^|;&]*\s([a-z]:[\\/]?|~|\$home|\$env:userprofile|%userprofile%)\s*(\\\*|/\*)?(\s|$)", "deleting a whole drive or home folder"),
-    (r"\b(shutdown|restart-computer|stop-computer|reboot|halt|poweroff)\b", "shutting down or restarting"),
+    (_POWER, "shutting down or restarting"),
     (r"\breg(\.exe)?\s+(delete|add)\b|\b(set|remove|new)-itemproperty\b.*\bhk(lm|cu):", "editing the registry"),
     (r"\b(net\s+user|net\s+localgroup|new-localuser|add-localgroupmember|passwd|useradd|usermod)\b", "changing user accounts"),
     (r"\b(set-executionpolicy|set-mppreference|netsh\s+advfirewall|ufw\s+disable)\b", "changing security settings"),
@@ -51,12 +55,17 @@ def workspace() -> Path:
     return Path(os.getenv("AGENTD_WORKSPACE") or Path.home()).expanduser().resolve()
 
 
+def is_protected(full: Path) -> bool:
+    """Whether a file holds passwords or keys, which the agent never opens."""
+    return bool(_SECRET_DIRS.intersection(p.lower() for p in full.parts) or _SECRET_FILE.search(full.name)
+                or _BROWSER_PROFILE.search(str(full)))
+
+
 def resolve_path(path: str, writing: bool = False) -> Path:
     """Absolute path for a tool argument, or Blocked if it must never be touched."""
     raw = Path(os.path.expandvars(str(path or "."))).expanduser()
     full = (raw if raw.is_absolute() else workspace() / raw).resolve()
-    parts = [p.lower() for p in full.parts]
-    if _SECRET_DIRS.intersection(parts) or _SECRET_FILE.search(full.name) or _BROWSER_PROFILE.search(str(full)):
+    if is_protected(full):
         raise Blocked(f"'{full.name}' is in a protected location that holds passwords or keys. The agent may not open it.")
     if writing and _SYSTEM_WRITE.search(str(full)):
         raise Blocked(f"'{full}' is a system folder. The agent may not change files there.")
@@ -65,8 +74,10 @@ def resolve_path(path: str, writing: bool = False) -> Path:
 
 def check_command(command: str) -> None:
     """Raise Blocked for commands that are never allowed."""
+    command = command or ""
     for pattern, why in _BAD:
-        if pattern.search(command or ""):
+        # Looking for the word "shutdown" in a log is not shutting down
+        if pattern.search(_SEARCHED.sub(r"\1''", command) if pattern.pattern == _POWER else command):
             raise Blocked(f"This command is blocked because it involves {why}.")
 
 

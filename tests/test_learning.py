@@ -187,7 +187,7 @@ async def test_search_memory_and_forget_tools(tmp_path, monkeypatch):
     tools = {t.name: t for t in build_computer_tools(ActionGate(mode="auto"))}
 
     assert "vegetarian" in await tools["search_memory"].ainvoke({"query": "vegetarian food"})
-    assert await tools["forget"].ainvoke({"text": "vegetarian"}) == "Forgot 1 note(s)."
+    assert await tools["forget"].ainvoke({"text": "vegetarian"}) == "Forgot 1 note(s) and 0 earlier conversation(s)."
     kept = (tmp_path / "memory.md").read_text(encoding="utf-8")
     assert "vegetarian" not in kept and "Pune" in kept
     assert "Nothing" in await tools["search_memory"].ainvoke({"query": "vegetarian food"})
