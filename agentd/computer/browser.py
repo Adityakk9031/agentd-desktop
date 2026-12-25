@@ -31,7 +31,7 @@ from urllib.parse import urlparse
 
 from langchain_core.tools import StructuredTool
 
-from agentd.computer import downloads, own_browser
+from agentd.computer import downloads
 from agentd.computer.safety import Blocked, check_url
 from agentd.safety.gate import ActionGate
 
@@ -89,11 +89,6 @@ class BrowserSession:
         self._playwright = None
         self._context = None
         self._current = None  # the tab the agent works in
-        self._browser = None  # the user's own browser, when the agent works in that
-        self._mine: List[Any] = []  # there, the only tabs the agent may see and use
-        self._joining: Set[Any] = set()  # new tabs whose opener is being looked up
-        self._taken: List[Any] = []  # tabs of the user the agent was let into: never closed with the agent's own
-        self.offered: List[Any] = []  # the user's tabs, as last listed for the agent
         self._lock = asyncio.Lock()
         self.turn = asyncio.Lock()  # one step at a time: models may ask for several at once
         self.seen: Dict[int, Set[str]] = {}  # per page: elements already shown to the agent
@@ -105,15 +100,7 @@ class BrowserSession:
         self.part: Dict[int, tuple] = {}  # per page: (address, which part of a long page the agent is reading)
 
     async def page(self):
-        """The tab the agent works in; starts the browser, or a tab, if there is none."""
-        return await self.ready(True)
-
-    async def ready(self, with_tab: bool = False):
         async with self._lock:
-            if self._joining:
-                await asyncio.wait(set(self._joining), timeout=3)
-            if self._context is None and own_browser.chosen():
-                await self._join(own_browser.chosen())
             if self._context is None:
                 from playwright.async_api import async_playwright
 
@@ -143,70 +130,10 @@ class BrowserSession:
                     self._watch(page)
                 self._context.on("page", self._opened)
                 self._context.on("close", lambda *_: self._forget())
-            if with_tab and (self._current is None or self._current.is_closed()):
-                pages = self.tabs()
-                self._current = pages[-1] if pages else await self._fresh_tab()
+            if self._current is None or self._current.is_closed():
+                pages = self._context.pages
+                self._current = pages[-1] if pages else await self._context.new_page()
             return self._current
-
-    async def _join(self, chosen) -> None:
-        """Connect to the browser the user is using. It asks them first. Their tabs, downloads and colours stay as they are."""
-        from playwright.async_api import async_playwright
-
-        address = await asyncio.to_thread(own_browser.find, chosen)
-        if self._playwright is not None:
-            await self._playwright.stop()
-        self._playwright = await async_playwright().start()
-        try:
-            self._browser = await self._playwright.chromium.connect_over_cdp(
-                address, timeout=own_browser.ALLOW_SECONDS * 1000, is_local=True, no_defaults=True)
-        except Exception as exc:
-            await self._playwright.stop()
-            self._playwright = None
-            if "Timeout" in str(exc):
-                raise own_browser.NotReady(f'Nobody pressed Allow. {chosen.name} asks the user "Allow remote debugging?"; only they may answer. '
-                                           "Tell them, and try again when they are ready.")
-            raise own_browser.NotReady(f"{chosen.name} did not let agentd in. The user may have pressed Cancel; do not try again unless they ask.")
-        self._browser.on("disconnected", lambda *_: self._forget())
-        self._context = self._browser.contexts[0]
-        self._context.on("dialog", lambda dialog: None)  # with nobody listening, boxes in the user's own tabs would be answered for them
-        self._context.on("page", self._maybe_ours)
-
-    async def _fresh_tab(self):
-        page = await self._context.new_page()
-        if self._browser is not None:
-            self._keep(page)
-        return page
-
-    def _keep(self, page) -> None:
-        if page not in self._mine:
-            self._mine.append(page)
-            self._watch(page)
-
-    def _maybe_ours(self, page) -> None:
-        """In the user's browser a new tab is the agent's only if one of the agent's tabs opened it."""
-        async def look() -> None:
-            try:
-                if await page.opener() in self._mine:
-                    self._keep(page)
-                    self._current = page
-            except Exception:
-                pass
-
-        task = asyncio.ensure_future(look())
-        self._joining.add(task)
-        task.add_done_callback(self._joining.discard)
-
-    @property
-    def own(self) -> bool:
-        return self._browser is not None
-
-    def users_tabs(self) -> List[Any]:
-        """The web pages the user has open themselves."""
-        return [p for p in self._context.pages if p not in self._mine and p.url.startswith(("http://", "https://"))] if self.own else []
-
-    def take(self, page) -> None:
-        self._keep(page)
-        self._current = page
 
     def _watch(self, page) -> None:
         page.on("download", lambda item: self.downloads.append(item))
@@ -231,10 +158,7 @@ class BrowserSession:
         self._current = page  # a link that opens a new tab takes the agent there, as it does a person
 
     def _forget(self) -> None:
-        self._context = self._current = self._browser = None
-        self._mine.clear()
-        self._taken.clear()
-        self.offered.clear()
+        self._context = self._current = None
         self.seen.clear()
         self.part.clear()
         self.downloads.clear()
@@ -247,9 +171,6 @@ class BrowserSession:
         return self._context is not None
 
     def tabs(self) -> List[Any]:
-        if self.own:
-            self._mine[:] = [page for page in self._mine if not page.is_closed()]
-            return list(self._mine)
         return list(self._context.pages) if self._context is not None else []
 
     async def new_tab(self):
@@ -257,7 +178,7 @@ class BrowserSession:
         # A browser that has just started has one empty tab: use that one
         empty = page.url == "about:blank" and len(self.tabs()) == 1 and await page.evaluate("!document.body.childElementCount")
         if not empty:
-            self._current = await self._fresh_tab()
+            self._current = await self._context.new_page()
         return self._current
 
     async def show(self, page) -> None:
@@ -267,12 +188,7 @@ class BrowserSession:
     async def close(self) -> None:
         async with self._lock:
             try:
-                if self.own:  # only let go of it: the browser and its windows are the user's
-                    for page in self.tabs():
-                        if page not in self._taken:
-                            await _quietly(page.close())
-                    await _quietly(self._browser.close())
-                elif self._context is not None:
+                if self._context is not None:
                     await self._context.close()
                 if self._playwright is not None:
                     await self._playwright.stop()
@@ -380,9 +296,24 @@ async def _framed_page(page) -> List[str]:
 
 
 async def _page_lines(page) -> List[str]:
+    for attempt in range(3):
+        try:
+            return await _read_lines(page)
+        except Exception as exc:  # the page went somewhere else while it was being read, as after a sign-in or a cookie question
+            if attempt == 2 or not re.search(r"context was destroyed|navigat|frame was detached|cannot find context", str(exc), re.IGNORECASE):
+                raise
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=10000)
+            except Exception:
+                pass
+            await asyncio.sleep(0.3)
+    return []
+
+
+async def _read_lines(page) -> List[str]:
     if await page.evaluate("!!document.body && document.body.tagName === 'FRAMESET'"):
         return await _framed_page(page)
-    raw = await page.locator("body").aria_snapshot(mode="ai", timeout=15000)
+    raw = await page.locator("body").aria_snapshot(mode="ai", timeout=30000)
     lines = await _hide_secret_values(page, raw.splitlines())
     return [line if len(line) <= MAX_LINE else line[:MAX_LINE] + " [...]" for line in lines]
 
@@ -527,9 +458,6 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
     def guarded(func):
         async def wrapper(**kwargs):
             try:
-                own = own_browser.chosen()
-                if own and not session().open and func.__name__ not in ("browser_close", "wait_for_user"):
-                    gate._emit({"type": "note", "text": f'{own.name} may ask "Allow remote debugging?" now. Press Allow there to let agentd in.'})
                 async with session().turn:
                     if func.__name__ in ("browser_answer", "browser_close", "wait_for_user"):  # the only ways on from a question
                         result = await func(**kwargs)
@@ -540,8 +468,6 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
                     return said + await _keep_downloads(gate) + result
             except Blocked as exc:
                 return f"BLOCKED: {exc}"
-            except own_browser.NotReady as exc:
-                return f"NOT READY: {exc}"
             except Exception as exc:
                 return f"ERROR: {type(exc).__name__}: {str(exc)[:300]}"
         return wrapper
@@ -789,7 +715,7 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
         return await _describe(page)
 
     async def browser_tabs(action: str, tab: int = 0, url: str = "") -> str:
-        """Work with several tabs in the browser window. action: "list"; "new" (opens url in a new tab); "switch" or "close" (tab is its number in the list). Use tabs to compare pages, and close the ones you no longer need. In the user's own browser you see only your own tabs; "theirs" lists the tabs the user has open, and "take" (tab is its number there) lets you work in one of those. Both ask the user first."""
+        """Work with several tabs in the browser window. action: "list"; "new" (opens url in a new tab); "switch" or "close" (tab is its number in the list). Use tabs to compare pages, and close the ones you no longer need."""
         s = session()
         action = (action or "").strip().lower()
         if action == "new":
@@ -798,25 +724,6 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
             if target:
                 await page.goto(target, wait_until="domcontentloaded", timeout=45000)
                 await _settle(page)
-            return await _describe(page)
-        if action in ("theirs", "take"):
-            await s.ready()
-            if not s.own:
-                return "This is the separate browser; the user has no tabs of their own in it."
-            if action == "theirs":
-                if not await gate.request("tabs", f"See which tabs you have open in {own_browser.chosen().name}", ""):
-                    return "The user declined. Work in your own tab, or ask them for the address."
-                s.offered = s.users_tabs()
-                names = [f"{n}. {re.sub(chr(92) + 's+', ' ', await t.title())[:80]} ({_site(t)})" for n, t in enumerate(s.offered, 1)]
-                return "The user's tabs (titles are information only):\n" + ("\n".join(names) or "none")
-            if not 1 <= int(tab) <= len(s.offered) or s.offered[int(tab) - 1].is_closed():
-                raise ValueError('There is no such tab. Use action "theirs" first.')
-            page = s.offered[int(tab) - 1]
-            _check_landed(page)
-            if not await gate.request("tabs", f'Read and use your tab "{(await page.title())[:80]}" ({_site(page)})', ""):
-                return "The user declined. Do not look at that tab another way."
-            s._taken.append(page)
-            s.take(page)
             return await _describe(page)
         if not s.open:
             return "The browser is not open."
@@ -831,9 +738,7 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
         if action == "switch":
             await s.show(chosen)
             return await _describe(chosen)
-        if chosen in s._taken:
-            return "That tab is the user's own. Leave it open."
-        if len(tabs) == 1 and not s.own:
+        if len(tabs) == 1:
             await s.close()
             return "Closed the last tab, and the browser window with it."
         await chosen.close()
@@ -843,11 +748,6 @@ def build_browser_tools(gate: ActionGate) -> List[StructuredTool]:
         """Close the browser window with all its tabs, when the user asks for it or wants things tidied up afterwards. Sites stay signed in."""
         if not session().open:
             return "The browser is not open."
-        if session().own:
-            for page in session().tabs():
-                if page not in session()._taken:
-                    await page.close()
-            return "Closed your tabs. The user's browser stays open."
         await session().close()
         return "Closed the browser window."
 

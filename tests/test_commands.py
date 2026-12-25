@@ -40,9 +40,9 @@ def test_exit_code_and_errors_are_kept(tmp_path):
 @windows
 def test_a_command_that_takes_too_long_ends_with_what_it_started(tmp_path):
     begun = time.monotonic()
-    code, output, _ = run("'begun'; cmd /c 'ping -n 9 127.0.0.1 > nul & echo late > late.txt'", tmp_path, timeout=3)
-    assert code is None and "begun" in output and time.monotonic() - begun < 8
-    time.sleep(8)
+    code, output, _ = run("'begun'; cmd /c 'ping -n 19 127.0.0.1 > nul & echo late > late.txt'", tmp_path, timeout=9)
+    assert code is None and "begun" in output and time.monotonic() - begun < 17
+    time.sleep(max(0, 23 - (time.monotonic() - begun)))
     assert not (tmp_path / "late.txt").exists()
 
 

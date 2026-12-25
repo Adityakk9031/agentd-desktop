@@ -146,3 +146,17 @@ async def test_dragging_pointing_and_old_framed_pages(page, tmp_path, monkeypatc
     monkeypatch.setattr(browser, "_check_landed", lambda page: None)
     await page.goto((tmp_path / "old.html").as_uri())
     assert "LEFT words" in await yes.use("browser_read")
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_moves_on_while_it_is_read(page, monkeypatch):
+    real, calls = browser._read_lines, []
+
+    async def moving(p):
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("Page.evaluate: Execution context was destroyed, most likely because of a navigation")
+        return await real(p)
+
+    monkeypatch.setattr(browser, "_read_lines", moving)
+    assert "Clear photos" in await Person(True).use("browser_read") and len(calls) == 3

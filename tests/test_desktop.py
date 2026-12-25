@@ -73,7 +73,7 @@ def notepad():
 
 
 def _close_own_tab(auto, name):
-    """Close the tab of our own test file by its name, never by a key press: that could hit a tab of the user."""
+    """Close the tab of our own test file, and only that one: it has to be the chosen tab, by name, right before the key."""
     def tabs(control, depth=0):
         for child in control.GetChildren():
             if child.ControlTypeName == "TabItemControl":
@@ -81,21 +81,37 @@ def _close_own_tab(auto, name):
             elif depth < 8:
                 yield from tabs(child, depth + 1)
 
-    for _ in range(5):
-        found = [(w, t) for w in auto.GetRootControl().GetChildren() if w.ClassName == "Notepad"
-                 for t in tabs(w) if t.Name.startswith(name)]
+    def ours():
+        return [(w, t) for w in auto.GetRootControl().GetChildren() if w.ClassName == "Notepad" for t in tabs(w) if t.Name.startswith(name)]
+
+    def answer(window):
+        """Notepad's own boxes: a test file that is gone already, or text that need not be kept."""
+        for label in ("OK", "Don't save"):
+            button = window.ButtonControl(Name=label, searchDepth=8)
+            if button.Exists(0.3, 0.1):
+                button.GetInvokePattern().Invoke()
+                time.sleep(0.4)
+
+    for _ in range(4):
+        found = ours()
         if not found:
             return
         window, tab = found[0]
         try:
-            tab.GetSelectionItemPattern().Select()
-            time.sleep(0.4)
-            tab.ButtonControl(AutomationId="CloseButton", searchDepth=3).GetInvokePattern().Invoke()
-            time.sleep(0.6)
-            question = window.ButtonControl(Name="Don't save", searchDepth=8)
-            if question.Exists(0.5, 0.1):
-                question.GetInvokePattern().Invoke()
-                time.sleep(0.5)
+            window.SetActive()
+            answer(window)
+            choice = tab.GetSelectionItemPattern()
+            choice.Select()
+            time.sleep(0.5)
+            answer(window)
+            if not ours():
+                return
+            if not choice.IsSelected or auto.GetForegroundWindow() != window.NativeWindowHandle:
+                continue
+            auto.SendKeys("{Ctrl}w", waitTime=0.3)  # once: a second one could hit a tab of the user
+            end = time.monotonic() + 5
+            while ours() and time.monotonic() < end:
+                answer(window)
         except Exception:
             time.sleep(0.5)
 

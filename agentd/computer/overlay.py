@@ -15,12 +15,15 @@ import os
 import queue
 import sys
 import threading
+import time
 from typing import Optional, Tuple
 
 THICKNESS = 4
 COLOUR = "#ff8a00"
 LINGER_MS = 1500
 POINT_MS = 6000
+GLIDE_SECONDS = 0.28
+CURSOR_MS = 4000
 
 _commands: "queue.Queue" = queue.Queue()
 _thread: Optional[threading.Thread] = None
@@ -40,6 +43,14 @@ def point_at(rect: Tuple[int, int, int, int], label: str) -> None:
     """Put a ring and a label around something for a few seconds, to show the user where it is."""
     if sys.platform == "win32" and _start():
         _commands.put(("point", (rect, label)))
+
+
+def glide_to(x: int, y: int, label: str = "") -> None:
+    """Move agentd's own cursor to a place, so the user sees what is about to be clicked. Their mouse stays theirs.
+    Returns when it has arrived."""
+    if enabled() and _start():
+        _commands.put(("glide", (int(x), int(y), label)))
+        time.sleep(GLIDE_SECONDS + 0.06)
 
 
 def hide_frame_soon() -> None:
@@ -65,6 +76,17 @@ def _click_through(widget) -> None:
     hwnd = user32.GetParent(widget.winfo_id()) or widget.winfo_id()
     style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
     user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+
+
+def _not_in_pictures(widget) -> None:
+    """Keep it out of screenshots: the agent must see what is under its cursor."""
+    import ctypes
+
+    try:
+        user = ctypes.windll.user32
+        user.SetWindowDisplayAffinity(user.GetAncestor(widget.winfo_id(), 2), 0x11)
+    except Exception:
+        pass
 
 
 def _run() -> None:
@@ -114,6 +136,52 @@ def _run() -> None:
     note.update_idletasks()
     _click_through(note)
 
+    size = 34
+    arrow = tk.Toplevel(root)
+    arrow.overrideredirect(True)
+    arrow.attributes("-topmost", True)
+    arrow.attributes("-transparentcolor", clear)
+    drawn = tk.Canvas(arrow, bg=clear, highlightthickness=0, width=size + 190, height=size + 20)
+    drawn.pack()
+    drawn.create_polygon(3, 3, 3, 27, 9, 21, 14, 32, 19, 30, 14, 19, 23, 19, fill=COLOUR, outline="white", width=2)
+    plate = drawn.create_rectangle(22, 28, 22, 28, fill=COLOUR, outline="white")
+    words = drawn.create_text(30, 40, text="", anchor="w", fill="black", font=("Segoe UI", 9, "bold"))
+    arrow.withdraw()
+    arrow.update_idletasks()
+    _click_through(arrow)
+    arrow.attributes("-transparentcolor", clear)
+    _not_in_pictures(arrow)
+    at = {"x": None, "y": None, "run": 0}
+    pending["cursor"] = None
+
+    def glide(x, y, label):
+        if at["x"] is None:
+            at["x"], at["y"] = root.winfo_screenwidth() // 2, root.winfo_screenheight() // 2
+        drawn.itemconfigure(words, text=label[:26])
+        box = drawn.bbox(words) if label else None
+        drawn.coords(plate, *((box[0] - 6, box[1] - 3, box[2] + 6, box[3] + 3) if box else (0, 0, 0, 0)))
+        from_x, from_y, begun = at["x"], at["y"], time.monotonic()
+        at["run"] += 1
+        run = at["run"]
+        arrow.geometry(f"+{int(from_x) - 3}+{int(from_y) - 3}")
+        arrow.deiconify()
+        arrow.lift()
+
+        def move():
+            if run != at["run"]:
+                return
+            part = min(1.0, (time.monotonic() - begun) / GLIDE_SECONDS)
+            eased = 1 - (1 - part) ** 3
+            at["x"], at["y"] = from_x + (x - from_x) * eased, from_y + (y - from_y) * eased
+            arrow.geometry(f"+{int(at['x']) - 3}+{int(at['y']) - 3}")
+            if part < 1:
+                root.after(12, move)
+
+        move()
+        if pending["cursor"] is not None:
+            root.after_cancel(pending["cursor"])
+        pending["cursor"] = root.after(CURSOR_MS, arrow.withdraw)
+
     def point(rect, label):
         pad = 10
         left, top_, right, bottom = rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad
@@ -158,6 +226,9 @@ def _run() -> None:
                 if command == "point":
                     point(*rect)
                     continue
+                if command == "glide":
+                    glide(*rect)
+                    continue
                 if pending["hide"] is not None:
                     root.after_cancel(pending["hide"])
                     pending["hide"] = None
@@ -167,7 +238,7 @@ def _run() -> None:
                     pending["hide"] = root.after(LINGER_MS, hide)
         except queue.Empty:
             pass
-        root.after(50, poll)
+        root.after(25, poll)
 
     root.after(50, poll)
     root.mainloop()

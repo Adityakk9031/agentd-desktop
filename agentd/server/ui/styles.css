@@ -212,9 +212,6 @@ dialog .note { margin: 8px 0 0; }
 .tool-row .desc { grid-column: 1; color: var(--muted); font-size: 13.5px; }
 .row-buttons { display: flex; gap: 8px; }
 .tool-row > .btn, .row-buttons, .link-code { grid-row: 1 / span 2; grid-column: 2; }
-.tool-row > .in-use { grid-row: 1 / span 2; grid-column: 2; color: var(--ok); font-size: 13px; font-weight: 600; }
-.tool-row > .steps { grid-column: 1 / -1; margin-top: 8px; }
-.tool-row > .steps .btn { margin-top: 10px; }
 .tool-row.person { padding-left: 36px; }
 .link-code { font: 650 22px ui-monospace, "Cascadia Code", Consolas, monospace; letter-spacing: 2px; user-select: all; }
 

@@ -588,31 +588,6 @@ def _automation_json(a) -> Dict[str, Any]:
     return data
 
 
-class OwnBrowserRequest(BaseModel):
-    use: str = ""  # "edge", "chrome", or empty for the separate browser
-
-
-@app.get("/api/browser")
-async def browser_choice():
-    from agentd.computer import own_browser
-
-    return await asyncio.to_thread(own_browser.status)
-
-
-@app.post("/api/browser")
-async def choose_browser(request: OwnBrowserRequest):
-    """Whether the browser tools work in the user's own browser or in a separate one."""
-    from agentd.computer import own_browser
-    from agentd.computer.browser import close_browser
-
-    try:
-        own_browser.choose(request.use.strip().lower())
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    await close_browser()  # the next step starts in the one just chosen
-    return await asyncio.to_thread(own_browser.status)
-
-
 @app.get("/api/automations")
 async def list_automations():
     return {"automations": [_automation_json(a) for a in automation_store.list()]}

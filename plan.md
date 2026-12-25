@@ -1122,17 +1122,24 @@ Settings. What broke, now fixed and covered by tests:
 
 ## 27. The user's own browser, and what websites really do (2026-12-25)
 
-Asked for by the user: Gmail and other sites without connecting anything, as Claude's
-browser extension does.
+Asked for by the user: Gmail and other sites without connecting anything. Built and
+dropped again on the way: a browser extension, and the browsers' remote debugging switch.
+Both need a set-up step that only the user can do; the cursor needs none.
 
-- **Own Edge or Chrome** (`agentd/computer/own_browser.py`, chosen under Tools). Both
-  have a switch for this since version 144 on their inspect page; no extension is needed.
-  The browser asks "Allow remote debugging?" each time agentd starts using it.
-- **Limits**: agentd sees only tabs it opened or that those opened. Listing the user's
-  tabs, and working in one, each need a yes. Its own tabs close with it; the user's never.
-  Playwright's `no_defaults` leaves their downloads, colours and dialogs alone.
-- **It cannot let itself in**: the desktop tools refuse the browser's question and its
-  switch, and commands with "remote-debugging" are blocked.
+- **By cursor, as a person does** (`agentd/computer/web_window.py`, `desktop_open_page`,
+  `desktop_find`). Edge and Chrome describe their pages to Windows. One cached request
+  fetches everything on the screen in about 1.5 s; before, agentd saw 51 buttons of the
+  browser and 2 links of the page. Freefall, the most used open-source project of this
+  kind, reads windows the same way.
+- **agentd's own cursor** glides to what it uses. Pressing things leaves the user's mouse
+  where it is; typing in apps, and clicks by position, still move it. The cursor is kept out of the pictures the model sees.
+- **The right window first**: before every key or click the window it is meant for has to
+  be in front, and typing stops when another one pops up.
+- **A yes counts for one button**: the one shown in the question, even if the page has
+  changed or been read again since.
+- **Moving around is free, sending is not**: links, menus, searching and filling in need no
+  question; Send, Post, Delete and Enter in a message box do, with the addresses and text.
+- Automations nobody watches keep the separate browser. `AGENTD_OWN_BROWSER=0` does so always.
 - **Before others see something** (Send, Post, Delete, Submit, Enter in a message box)
   agentd asks and shows the text. Before, only paying asked. Full access skips it.
 - **Question boxes** of a page (OK / Cancel) were always answered Cancel, unseen.

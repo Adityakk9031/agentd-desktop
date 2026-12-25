@@ -71,3 +71,6 @@ agentd.yaml
 desktop/runtime/*
 !desktop/runtime/README.txt
 desktop/build/
+
+# Written by the uiautomation library
+@AutomationLog.txt

@@ -28,11 +28,12 @@ with the time it happened (the audit log keeps every approval).
 - [ ] "Remember that my sister is Meera", then "forget my sister's name", then in
       a new chat "what is my sister's name?" → it does not know.
 - [ ] Stop button stops a long task. A command that is running ends too.
-- [ ] Tools > Browser > My own Edge > Use this, do the step it shows, then "Open my Gmail
-      and tell me the subject of the newest mail" → Edge asks once, press Allow; agentd
-      works in a new tab and your other tabs stay as they are.
-- [ ] "Write an email to myself saying hello" → it shows the text and asks before Send.
-- [ ] "Which tabs do I have open?" → asks first.
+- [ ] "Open my Gmail and tell me how many unread mails I have" → a new tab in your own
+      Edge or Chrome, signed in as you; you see agentd's orange cursor move.
+- [ ] "Write an email to myself saying hello" → it shows the address and the text and
+      asks before Send.
+- [ ] "Open Chrome, choose my first account and search for tea" → it picks the account.
+- [ ] Move your mouse while it works → it waits. Esc twice, or "stop" by voice → it stops.
 - [ ] A website that asks "Are you sure?" → agentd tells you and asks before OK.
 - [ ] "Play a lofi video on YouTube" → waits for or skips the advert, then says it plays.
 - [ ] "Open the Wikipedia pages of three cities in tabs and compare their population"

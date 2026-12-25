@@ -1,0 +1,179 @@
+"""The user's own browser, used by cursor and keyboard: what agentd sees there, and when it has to ask.
+
+Opens an ordinary Edge or Chrome window with a throwaway profile, never the browser of whoever runs the tests."""
+import asyncio
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+import pytest_asyncio
+
+if sys.platform != "win32":
+    pytest.skip("Windows only", allow_module_level=True)
+pytest.importorskip("uiautomation")
+psutil = pytest.importorskip("psutil")
+
+from agentd.computer import desktop, web_window  # noqa: E402
+from agentd.safety.gate import ActionGate  # noqa: E402
+
+PAGE = """<!doctype html><meta charset=utf-8><title>Test mail %s</title>
+<h1>Inbox</h1><p>You have 3 letters, अंकित जी</p>
+<a href="#sent" onclick="document.title='moved %s'">Sent letters</a>
+<input aria-label="To" value="friend@example.com"><input type=password aria-label="Password" value="hunter-two">
+<input aria-label="Search mail" onkeydown="if(event.key=='Enter')o.textContent='searched '+value">
+<textarea aria-label="Message" onkeydown="if(event.key=='Enter'){o.textContent='sent '+value;event.preventDefault()}"></textarea>
+<button onclick="o.textContent='sent by button'">Send</button><button onclick="o.textContent='menu open'">Menu</button>
+<button onclick="o.textContent='archived'">Archive</button>
+<p id=o role=status>nothing yet</p><div style="height:4000px"></div><p>The treasure is under the old tree</p>"""
+
+
+def _browser():
+    try:
+        return desktop._browser_program("edge")
+    except ValueError:
+        try:
+            return desktop._browser_program("chrome")
+        except ValueError:
+            return None
+
+
+@pytest_asyncio.fixture
+async def page(tmp_path):
+    program = _browser()
+    if not program:
+        pytest.skip("no Edge or Chrome")
+    mark = f"t{os.getpid()}{int(time.time()) % 100000}"
+    (tmp_path / "page.html").write_text(PAGE % (mark, mark), encoding="utf-8")
+    profile = tmp_path / "profile"
+    process = subprocess.Popen([program, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
+                                "--inprivate" if "edge" in program.lower() else "--incognito",  # else Edge signs in with the account of Windows
+                                "--window-size=1100,800", (tmp_path / "page.html").as_uri()])
+
+    def ours():
+        import uiautomation as auto
+
+        return next((c for c in auto.GetRootControl().GetChildren() if mark in (c.Name or "")), None)
+
+    w = desktop.worker()
+    for _ in range(60):
+        window = await w.run(ours)
+        if window is not None:
+            break
+        await asyncio.sleep(0.3)
+    else:
+        process.kill()
+        pytest.skip("the browser did not open")
+    w.window, w.typed = window, ""
+    yield mark
+    w.window = None
+    for child in psutil.process_iter(["name", "cmdline"]):
+        if str(profile) in " ".join(child.info["cmdline"] or []):
+            try:
+                child.kill()
+            except psutil.Error:
+                pass
+    for _ in range(20):
+        shutil.rmtree(profile, ignore_errors=True)
+        if not profile.exists():
+            break
+        time.sleep(0.2)
+
+
+class Person:
+    def __init__(self, says):
+        self.says, self.asked, self.gate = says, [], ActionGate()
+        self.gate.request = self.request
+        self.tools = {t.name: t for t in desktop.build_desktop_tools(self.gate)}
+
+    async def request(self, kind, title, detail, force=False):
+        self.asked.append((kind, title, detail))
+        return self.says
+
+    async def use(self, tool, **what):
+        return await asyncio.wait_for(self.tools[tool].ainvoke(what), 60)
+
+    async def ref(self, label):
+        seen = await self.use("desktop_read")
+        found = re.search(rf'- \w+ "{label}" \[ref=(\w+)\]', seen)
+        assert found, seen
+        return found.group(1)
+
+
+@pytest.mark.asyncio
+async def test_the_page_is_read_not_the_browsers_buttons(page):
+    me = Person(True)
+    seen = await me.use("desktop_read")
+    assert "You have 3 letters, अंकित जी" in seen and 'link "Sent letters"' in seen and 'textbox "To"' in seen and "friend@example.com" in seen
+    assert "hunter-two" not in seen and "«hidden»" in seen
+    assert "Address bar" in seen and "Favorites" not in seen and "treasure" not in seen  # that is further down
+    found = await me.use("desktop_find", text="TREASURE")
+    assert "1 place(s)" in found and "under the old tree" in found.split("The page now")[1] and not me.asked
+    assert "not on this page" in await me.use("desktop_find", text="elephant")
+
+
+@pytest.mark.asyncio
+async def test_moving_around_is_free_and_sending_is_not(page):
+    no = Person(False)
+    assert "menu open" in await no.use("desktop_click", ref=await no.ref("Menu"))
+    assert "Typed" in await no.use("desktop_type", ref=await no.ref("Search mail"), text="tea", press_enter=True)
+    assert "searched tea" in await no.use("desktop_read") and not no.asked
+
+    box = await no.ref("Message")
+    assert "nothing was sent" in await no.use("desktop_type", ref=box, text="I quit", press_enter=True)
+    assert "Typed" in await no.use("desktop_type", ref=await no.ref("Message"), text="I quit today")  # writing it is fine
+    assert "nothing was sent" in await no.use("desktop_click", ref=await no.ref("Send"))
+    kind, title, detail = no.asked[-1]
+    assert kind == "send" and 'Click "Send"' in title and "friend@example.com" in detail and "I quit today" in detail and "hunter-two" not in detail
+    assert "declined" in await no.use("desktop_click", ref=await no.ref("Archive")) and no.asked[-1][0] == "desktop"
+    assert "searched tea" in await no.use("desktop_read")  # nothing of all that happened
+
+    yes = Person(True)
+    assert "sent by button" in await yes.use("desktop_click", ref=await yes.ref("Send"))
+
+
+@pytest.mark.asyncio
+async def test_a_yes_counts_only_for_the_button_that_was_shown(page):
+    yes, w = Person(True), desktop.worker()
+    ref = await yes.ref("Send")
+    other = await yes.ref("Archive")
+
+    async def renumbered(kind, title, detail, force=False):  # the page is read again while the user thinks
+        w.refs[ref] = w.refs[other]
+        return True
+
+    yes.gate.request = renumbered
+    assert "sent by button" in await yes.use("desktop_click", ref=ref)
+
+
+@pytest.mark.asyncio
+async def test_the_address_bar_opens_only_websites(page):
+    me = Person(True)
+    seen = await me.use("desktop_read")
+    bar = re.search(r"Address bar \[ref=(\w+)\]", seen).group(1)
+    for bad in ("edge://settings/passwords", "file:///C:/Users", "javascript:alert(1)", "http://127.0.0.1:8080/admin"):
+        assert "BLOCKED" in await me.use("desktop_type", ref=bar, text=bad, press_enter=True), bad
+    assert "BLOCKED" in await me.use("desktop_open_page", url="http://192.168.1.1/")
+
+
+@pytest.mark.parametrize("keys, free", [("{PageDown}", True), ("{Esc}{PageDown}", True), ("{Ctrl}t", True), ("{Ctrl}w", False), ("{Enter}", False),
+                                        ("{Alt}{F4}", False), ("{Ctrl}{Enter}", False), ("{Alt}{Left}", True)])
+def test_which_keys_are_free_on_a_page(keys, free):
+    assert bool(desktop.FREE_KEYS.match(keys)) == free
+
+
+def test_the_agent_is_told_which_browser_to_use(monkeypatch):
+    from agentd.runtime.agent import web_guide
+
+    monkeypatch.delenv("AGENTD_OWN_BROWSER", raising=False)
+    assert "the user's own browser" in web_guide(True) and "{PageDown}" in web_guide(True)
+    assert "browser_open" in web_guide(False)  # an automation nobody watches does not take over the screen
+    monkeypatch.setenv("AGENTD_OWN_BROWSER", "0")
+    assert "desktop_open_page" not in web_guide(True)
+
+
+def test_web_window_kinds_are_known():
+    assert set(web_window._KINDS.values()) | set(web_window._MAYBE.values()) >= desktop.HARMLESS_KINDS
