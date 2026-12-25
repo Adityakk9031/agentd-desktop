@@ -73,7 +73,6 @@ MEDIA = {
     r"(?:turn (?:the )?)?volume up|louder|(?:turn it|sound) up|awaaz badhao": ("volume up", 0xAF, 4),
     r"(?:turn (?:the )?)?volume down|quieter|(?:turn it|sound) down|awaaz kam karo": ("volume down", 0xAE, 4),
     r"(?:un)?mute(?: the (?:sound|volume))?": ("mute", 0xAD, 1),
-    r"(?:play|pause|resume)(?: (?:the )?(?:music|song|video)(?: (?:in|on) (?:spotify|youtube))?)?": ("play or pause", 0xB3, 1),
     r"next (?:song|track)": ("next track", 0xB0, 1), r"previous (?:song|track)": ("previous track", 0xB1, 1),
 }
 WINDOW = {
@@ -190,7 +189,14 @@ def _scroll(low: str) -> Optional[Instant]:
     return None
 
 
+_WHAT = r"(?: (?:the )?(?:music|song|video|it)(?: (?:in|on) (?:spotify|youtube))?)?"
+PAUSE = re.compile(r"pause" + _WHAT + r"|stop the (?:music|song|video)|(?:gaana|music) (?:band|roko)(?: karo)?")
+PLAY = re.compile(r"(?:play|resume|continue)" + _WHAT)
+
+
 def _fixed(low: str) -> Optional[Instant]:
+    if PAUSE.fullmatch(low) or PLAY.fullmatch(low):
+        return Instant("playing", "pause" if PAUSE.fullmatch(low) else "play")
     if re.fullmatch(r"(?:take|save)(?: a)? screenshot|screenshot(?: lo)?", low):
         return Instant("screenshot", "")
     for pattern, keys in KEYS.items():
@@ -332,6 +338,10 @@ async def run(text: str, in_front: bool = True) -> Optional[Dict[str, Any]]:
             await asyncio.to_thread(os.startfile, target)  # noqa: S606 - the user's own browser or file explorer
             answer = (f"Opened {command.value.capitalize()}." if command.kind == "folder"
                       else f"{'Searched' if command.kind == 'search' else 'Opened'} {urlparse(target).hostname}.")
+        elif command.kind == "playing":
+            from agentd.computer import media
+
+            answer = await asyncio.to_thread(media.control, command.value)
         else:
             answer = await worker.run(_do, command)
         ok = True

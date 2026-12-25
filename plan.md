@@ -1147,3 +1147,5 @@ Both need a set-up step that only the user can do; the cursor needs none.
 - When typing includes Enter, the approval says so: in a chat app Enter sends.
 - **Apps that are web pages inside** (Spotify, WhatsApp, Discord) are read the same way.
   A click by position names what agentd believes is there, so the question can be answered.
+- **Pause and play** use what Windows knows about players, not the keyboard's toggle key: it
+  pauses exactly what is playing, and says so.

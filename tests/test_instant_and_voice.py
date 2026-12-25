@@ -191,3 +191,26 @@ def test_quiet_words_count_and_the_model_is_woken_after_a_rest(monkeypatch):
     v._used -= speech.IDLE + 1
     v.warm()
     assert len(runs) == 2
+
+
+@pytest.mark.parametrize("text, does", [("pause", "pause"), ("Pause the music in Spotify", "pause"), ("stop the music", "pause"), ("gaana band karo", "pause"),
+                                        ("play", "play"), ("resume the song", "play"), ("play kesariya", None), ("pause the report", None)])
+def test_pause_and_play_are_two_different_things(text, does):
+    from agentd.computer import instant
+
+    found = instant.match(text)
+    assert (found.value if found and found.kind == "playing" else None) == does
+
+
+@pytest.mark.parametrize("action, windows_says, answer", [
+    ("pause", [("True", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")], "Paused Spotify."),
+    ("pause", [("True", "Spotify.exe"), ("True", "MSEdge")], "Paused Spotify and Edge."),
+    ("pause", [], "Nothing is playing."), ("pause", [("False", "MSEdge")], "Edge did not let me pause it."),
+    ("play", [], "There is nothing to play yet. Tell me what you would like to hear."),
+    ("play", [("already", "Chrome")], "Chrome is already playing."), ("play", [("True", "Spotify.exe")], "Playing again in Spotify.")])
+def test_it_says_what_really_happened(monkeypatch, action, windows_says, answer):
+    from agentd.computer import media
+
+    monkeypatch.setattr(media.sys, "platform", "win32")
+    monkeypatch.setattr(media, "_ask_windows", lambda wanted: windows_says)
+    assert media.control(action) == answer
