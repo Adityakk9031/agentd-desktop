@@ -1178,9 +1178,9 @@ Kesariya.
 
 ## 29. More real tasks (2026-12-25)
 
-22 tasks with the installed app on the user's own screen: Paint, Clock, Spotify, Calculator,
-Settings, Notepad, news, flights, shopping, trains, translation, a form, and four across
-browser and apps. Fixed on the way:
+20 tasks on the user's own screen, with the installed app or the newest code: eight in apps
+(Paint, Clock, Spotify, Calculator, Settings, Notepad and others), nine in Edge (news, flights,
+shopping, trains, translation, a form and others), three across both. Fixed on the way:
 
 - **Opening a file no app opens** (Excel files without Excel) froze all of agentd: Windows asks
   "Pick an app" and the call waits. agentd now looks first, never waits there, and offers a PDF
