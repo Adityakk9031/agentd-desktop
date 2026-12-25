@@ -177,6 +177,35 @@ def test_the_agent_is_told_which_browser_to_use(monkeypatch):
     assert "desktop_open_page" not in web_guide(True)
 
 
+@pytest.mark.asyncio
+async def test_an_app_built_like_a_browser_is_read_too_but_asks_for_clicks(page, monkeypatch):
+    """Spotify, WhatsApp and Discord are web pages in a window of their own."""
+    monkeypatch.setattr(web_window, "BROWSERS", set())
+    no = Person(False)
+    seen = await no.use("desktop_read")
+    assert "You have 3 letters" in seen and "Address bar" not in seen and "«hidden»" in seen
+    assert "declined" in await no.use("desktop_click", ref=await no.ref("Menu")) and no.asked[-1][:1] == ("desktop",)
+
+
+@pytest.mark.asyncio
+async def test_a_click_by_position_says_what_it_is_on(page, monkeypatch):
+    no = Person(False)
+    monkeypatch.setattr(desktop, "_describe_point", lambda x, y: 'pane "PaneControl"')
+    await no.use("desktop_click_at", x=500, y=500, what="Log in button")
+    assert 'what looks like "Log in button"' in no.asked[-1][1] and no.asked[-1][0] == "desktop"
+    await no.use("desktop_click_at", x=500, y=500, what="Send")
+    assert no.asked[-1][0] == "send"
+    await no.use("desktop_click_at", x=500, y=500, what="Pay now")
+    assert no.asked[-1][0] == "purchase"
+
+
+@pytest.mark.parametrize("label, asks", [("Continue with Google", True), ("Sign in with Apple", True), ("Continue", False), ("Continue reading", False)])
+def test_signing_in_with_an_account_asks(label, asks):
+    from agentd.computer.browser import COMMITS, NOT_A_COMMIT
+
+    assert bool(COMMITS.search(label) and not NOT_A_COMMIT.search(label)) == asks
+
+
 def test_web_window_kinds_are_known():
     assert set(web_window._KINDS.values()) | set(web_window._MAYBE.values()) >= desktop.HARMLESS_KINDS
 

@@ -47,7 +47,7 @@ PURCHASE = re.compile(
     r"donate|send\s+money|transfer|book\s+now|proceed\s+to\s+pay)\b", re.IGNORECASE)
 # Clicking these tells other people something, or gives something away for good: the user sees it first
 COMMITS = re.compile(
-    r"^\W*(send|post|publish|tweet|reply|comment|share|submit|apply|register|sign\s*up|create\s+(an?\s+|your\s+)?account|delete|remove|"
+    r"^\W*((?:continue|sign\s*in|sign\s*up|log\s*in|register)\s+with\s+\w+|send|post|publish|tweet|reply|comment|share|submit|apply|register|sign\s*up|create\s+(an?\s+|your\s+)?account|delete|remove|"
     r"unsubscribe|unfollow|follow|connect|invite|rsvp|confirm|accept|agree|deactivate|भेजें|पोस्ट\s+करें|हटाएं)(?!\w)(?!\s+(filters?|all\s+filters)\b)", re.IGNORECASE)
 NOT_A_COMMIT = re.compile(r"^\W*(send\s+(me\s+)?(a\s+)?(code|otp)|remove\s+filter|comments?\s*\(?\d|share\s+price)", re.IGNORECASE)
 # A box where Enter sends what is written, unlike a search box

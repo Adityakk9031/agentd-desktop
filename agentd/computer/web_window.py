@@ -171,13 +171,21 @@ def _steady(doing: Callable[[], Any], tries: int = 6) -> Any:
             time.sleep(0.6)
 
 
-def look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool]) -> Optional[str]:
+def is_built_like_one(window) -> bool:
+    """Spotify, WhatsApp, Discord, Slack and many other apps are web pages in a window of their own."""
+    try:
+        return (window.ClassName or "").startswith("Chrome_WidgetWin")
+    except Exception:
+        return False
+
+
+def look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool], wait: float = READY_SECONDS) -> Optional[str]:
     """What is on the screen in this browser window. Fills refs (ref -> control) and kinds (refs on the page -> kind).
     None when the window shows no page."""
     def once() -> Optional[str]:
         refs.clear()
         kinds.clear()
-        return _look(window, refs, kinds, secret)
+        return _look(window, refs, kinds, secret, wait)
 
     return _steady(once)
 
@@ -196,11 +204,11 @@ def wait_for_change(window, seconds: float = 2.5) -> None:
             return
 
 
-def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool]) -> Optional[str]:
+def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool], wait: float) -> Optional[str]:
     import uiautomation as auto
 
     client = _client()
-    parts = parts_of(window)
+    parts = parts_of(window, wait)
     page, address = parts.page, parts.address
     if page is None:
         if address is None:

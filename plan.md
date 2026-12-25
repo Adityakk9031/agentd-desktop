@@ -1145,3 +1145,5 @@ Both need a set-up step that only the user can do; the cursor needs none.
 - **Question boxes** of a page (OK / Cancel) were always answered Cancel, unseen.
 - **Uploads, dragging, pointing, framed pages** work without the Windows file window.
 - When typing includes Enter, the approval says so: in a chat app Enter sends.
+- **Apps that are web pages inside** (Spotify, WhatsApp, Discord) are read the same way.
+  A click by position names what agentd believes is there, so the question can be answered.

@@ -73,7 +73,7 @@ MEDIA = {
     r"(?:turn (?:the )?)?volume up|louder|(?:turn it|sound) up|awaaz badhao": ("volume up", 0xAF, 4),
     r"(?:turn (?:the )?)?volume down|quieter|(?:turn it|sound) down|awaaz kam karo": ("volume down", 0xAE, 4),
     r"(?:un)?mute(?: the (?:sound|volume))?": ("mute", 0xAD, 1),
-    r"(?:play|pause|resume)(?: (?:the )?(?:music|song|video))?": ("play or pause", 0xB3, 1),
+    r"(?:play|pause|resume)(?: (?:the )?(?:music|song|video)(?: (?:in|on) (?:spotify|youtube))?)?": ("play or pause", 0xB3, 1),
     r"next (?:song|track)": ("next track", 0xB0, 1), r"previous (?:song|track)": ("previous track", 0xB1, 1),
 }
 WINDOW = {
