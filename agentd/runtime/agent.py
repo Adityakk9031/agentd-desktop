@@ -77,7 +77,8 @@ _FACTS_FIRST = ("- To find things on the web, use web_search, then fetch_url to 
 _OWN_BROWSER = _FACTS_FIRST + (
     "For everything else on websites (play something, sign-ins, Gmail, shopping, forms, anything the user should see), use the user's own browser the way "
     "a person does: desktop_open_page opens an address in a new tab where the user is already signed in, and shows what is on the screen with refs (like d12). "
-    "Then use desktop_click, desktop_type, desktop_find to jump to a word anywhere on the page, and desktop_keys {{PageDown}} to go on. No connection or "
+    "Then use desktop_click, desktop_type, desktop_find to jump to a word anywhere on the page, and desktop_read with whole_page=true to get a long list or form in one go ({{PageDown}} loads more where a page grows as you scroll). Work fast: "
+    "do several known steps in one desktop_do (type, then click Save), and take a picture only when the list does not show what you need. No connection or "
     "password is needed for sites they use, so go straight to the site. Leave the tabs the user already had alone; look into one only when they ask. "
     "Prefer an address that goes straight to the goal (https://www.youtube.com/results?search_query=..., https://mail.google.com/mail/?view=cm&to=...&su=...&body=...). "
     "The browser_* tools open a separate window that is signed in nowhere: use them only if the user asks for that, or to upload a file or drag things on a public page.")

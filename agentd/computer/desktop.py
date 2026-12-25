@@ -202,7 +202,7 @@ def _under_pointer(window) -> str:
         return ""
 
 
-def _snapshot() -> str:
+def _snapshot(whole_page: bool = False) -> str:
     """The current window as a numbered list. Runs on the worker thread."""
     w = worker()
     window = _current_window()
@@ -210,7 +210,7 @@ def _snapshot() -> str:
     w.window = window
     w.refs, w.on_page = {}, {}
     if web_window.is_browser(window, _process_name):
-        page = web_window.look(window, w.refs, w.on_page, lambda name: bool(SECRET_NAME.search(name)))
+        page = web_window.look(window, w.refs, w.on_page, lambda name: bool(SECRET_NAME.search(name)), whole=whole_page)
         if page is not None:
             asks = _browser_question(window)
             return (f"Window: {window.Name}\n" + (f"The browser itself asks something:\n{asks}\n" if asks else "")
@@ -399,7 +399,7 @@ def _show_cursor(control) -> None:
     """agentd's own cursor goes to what it is about to use. The user's mouse is not moved."""
     try:
         box = control.BoundingRectangle
-        if box.right > box.left and box.bottom > box.top:
+        if box.right > box.left and box.bottom > box.top and not control.IsOffscreen:
             glide_to((box.left + box.right) // 2, (box.top + box.bottom) // 2, "agentd")
     except Exception:
         pass
@@ -418,13 +418,19 @@ def _click(ref: str, agreed: Any = None, name: str = "") -> str:
         time.sleep(0.8)
         return f'Clicked "{label}".'
     try:
-        invoke = control.GetInvokePattern()
+        if getattr(control, "agentd_built", "") or (ref_name(ref) in worker().on_page and control.ControlTypeName in ("RadioButtonControl", "CheckBoxControl")):
+            import uiautomation as auto
+
+            invoke = control.GetPattern(auto.PatternId.InvokePattern)  # the library has no shortcut for these kinds
+        else:
+            invoke = control.GetInvokePattern()
         if invoke:
             invoke.Invoke()
         else:
             raise LookupError
     except Exception:
         _in_front(control.GetTopLevelControl())
+        _onto_screen(control)
         control.Click(simulateMove=False, waitTime=0.3)
     if worker().on_page.get(ref_name(ref)) == "link":
         web_window.wait_for_change(_current_window())
@@ -435,6 +441,19 @@ def _click(ref: str, agreed: Any = None, name: str = "") -> str:
     except Exception:  # it went away with the old page
         pass
     return f'Clicked "{label}".'
+
+
+def _onto_screen(control) -> None:
+    """A click goes to a place on the screen, so what is further down a page has to be scrolled there first."""
+    if not control.IsOffscreen:
+        return
+    import uiautomation as auto
+
+    pattern = control.GetPattern(auto.PatternId.ScrollItemPattern)
+    if pattern:
+        pattern.ScrollIntoView(waitTime=0.3)
+    if control.IsOffscreen:
+        raise ValueError("That is not on the screen and could not be scrolled to. Look at the window again.")
 
 
 def _halves(match) -> str:
@@ -529,6 +548,7 @@ def _type(ref: str, text: str, press_enter: bool) -> str:
     for interval in () if done and not missing else (0.04,) if "\n" in text else (0.01, 0.04):
         control.SetFocus()
         time.sleep(0.1)
+        _onto_screen(control)
         if ref_name(ref) not in worker().on_page or not control.HasKeyboardFocus:  # else the user's mouse can stay where it is
             control.Click(simulateMove=False, waitTime=0.2)
         auto.SendKeys("{Ctrl}a", waitTime=0.1)
@@ -1093,9 +1113,9 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         if gate.stopped:
             raise UserTookOver("The user stopped the task.")
 
-    async def desktop_read() -> str:
-        """Look at the active app window: what can be clicked or filled in, each with a ref like d3, and the other open windows."""
-        return await w.run(_snapshot)
+    async def desktop_read(whole_page: bool = False) -> str:
+        """Look at the active app window: what can be clicked or filled in, each with a ref like d3, and the other open windows. whole_page: in a browser, all of the page at once instead of the part on the screen; much quicker than paging through search results, job lists or long forms."""
+        return await w.run(_snapshot, whole_page)
 
     def commits(label: str) -> bool:
         return bool(COMMITS.search(label) and not NOT_A_COMMIT.search(label))

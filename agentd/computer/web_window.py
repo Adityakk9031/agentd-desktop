@@ -14,6 +14,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 BROWSERS = {"msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "opera.exe"}
 MAX_REFS = 250
 MAX_CHARS = 14000
+WHOLE_REFS, WHOLE_CHARS = 450, 30000  # when the whole page is asked for at once
+FAR_AWAY = -3000  # sites hide the real circle of a choice far outside the screen and draw a picture of it
 MAX_FOUND = 12
 MAX_AROUND = 4
 READY_SECONDS = 10  # a page starts describing itself only once somebody asks
@@ -219,13 +221,14 @@ def is_built_like_one(window) -> bool:
         return False
 
 
-def look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool], wait: float = READY_SECONDS) -> Optional[str]:
-    """What is on the screen in this browser window. Fills refs (ref -> control) and kinds (refs on the page -> kind).
+def look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool], wait: float = READY_SECONDS,
+         whole: bool = False) -> Optional[str]:
+    """What is on the screen in this browser window, or with ``whole`` all of the page that is loaded. Fills refs (ref -> control) and kinds (refs on the page -> kind).
     None when the window shows no page."""
     def once() -> Optional[str]:
         refs.clear()
         kinds.clear()
-        return _look(window, refs, kinds, secret, wait)
+        return _look(window, refs, kinds, secret, wait, whole)
 
     return _steady(once)
 
@@ -244,7 +247,7 @@ def wait_for_change(window, seconds: float = 2.5) -> None:
             return
 
 
-def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool], wait: float) -> Optional[str]:
+def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[str], bool], wait: float, whole: bool = False) -> Optional[str]:
     import uiautomation as auto
 
     client = _client()
@@ -257,13 +260,16 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
         return (f"Address bar [ref=d1]: {address.GetCachedPropertyValue(_VALUE) or ''}\n"
                 "(The page cannot be read yet. It may still be loading: read again in a moment, or use desktop_screenshot.)")
     on_screen = client.CreatePropertyCondition(_OFFSCREEN, False)
+    choices = client.CreateOrCondition(client.CreatePropertyCondition(_TYPE, 50013), client.CreatePropertyCondition(_TYPE, 50002))
+    wanted = client.CreateTrueCondition() if whole else client.CreateOrCondition(on_screen, choices)
     elements: List[Any] = []
     for _ in range(6):  # a page that is still loading has next to nothing on it
-        elements = _each(page.FindAllBuildCache(_DESCENDANTS, on_screen, _page_request(client)))
+        elements = _each(page.FindAllBuildCache(_DESCENDANTS, wanted, _page_request(client)))
         if len(elements) > 8:
             break
         time.sleep(0.6)
         page = parts_of(window, 1).page or page
+    most_refs, most_chars, (_, page_top, _, page_bottom) = (WHOLE_REFS, WHOLE_CHARS, _box(page)) if whole else (MAX_REFS, MAX_CHARS, _box(page))
 
     def add(element, kind: str, on_page: bool = True, built: bool = False) -> str:
         ref = f"d{len(refs) + 1}"
@@ -305,6 +311,8 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
         box, number = _box(element), element.CachedControlType
         if _area(box) < 9:
             continue
+        if not whole and element.CachedIsOffscreen and not (box[0] < FAR_AWAY and page_top <= box[1] <= page_bottom and element.CachedName):
+            continue
         name = " ".join((element.CachedName or "").split())
         kind = _KINDS.get(number) or (_MAYBE.get(number) if element.CachedIsKeyboardFocusable and name else None)
         if kind and number == _TEXT:
@@ -318,7 +326,7 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
         if kind:
             if inside and name and name == holder_name and kind == holder_kind:
                 continue  # the same thing twice, as with a link in a cell
-            if len(kinds) >= MAX_REFS:
+            if len(kinds) >= most_refs:
                 cut = True
                 break
             flush()
@@ -337,14 +345,16 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
     out, size = [], 0
     for line in lines:
         size += len(line) + 1
-        if size > MAX_CHARS:
+        if size > most_chars:
             cut = True
             break
         out.append(line)
     title = " ".join((page.CachedName or "").split())[:120]
     return (f"Web page: {title}\n" + "\n".join(top) + "\n"
-            + "[Only the part on the screen is listed. {PageDown} with desktop_keys shows the next part; desktop_find looks in the whole page.]\n"
-            + "\n".join(out) + ("\n[...more on this part of the screen than fits]" if cut else ""))
+            + ("[This is the whole page as far as it has loaded. The refs work without scrolling.]\n" if whole else
+               "[Only the part on the screen is listed. {PageDown} with desktop_keys shows the next part; desktop_find looks in the whole page; "
+               "desktop_read with whole_page lists all of it at once, best for lists of results.]\n")
+            + "\n".join(out) + ("\n[...more than fits]" if cut else ""))
 
 
 def words_of(control) -> str:

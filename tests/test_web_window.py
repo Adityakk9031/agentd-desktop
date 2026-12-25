@@ -29,12 +29,12 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Test mail %s</title>
 <button onclick="o.textContent='sent by button'">Send</button><button onclick="o.textContent='menu open'">Menu</button>
 <button onclick="o.textContent='archived'">Archive</button>
 <p id=o role=status>nothing yet</p><div style="height:4000px"></div><table><tr><td>People</td></tr><tr><td>City</td><td>2,405,665</td></tr></table>
-<p>The treasure is under the old tree</p>"""
+<p>The treasure is under the old tree</p><button onclick="o.textContent='dug up'">Open the chest</button>"""
 
 
 # A question panel as job and chat sites build it: no real buttons or boxes, only blocks that react
 PANEL = """<!doctype html><meta charset=utf-8><title>Panel %s</title><style>.off{opacity:.4;pointer-events:none}.ed{border:1px solid;min-height:28px;width:300px}
-input[type=radio]{position:absolute;opacity:0}.b{width:120px;cursor:pointer}</style><h1>Developer</h1><ul id=log></ul><div id=form></div><div class=b tabindex=0 onclick="log('paid')"><span>Pay now</span></div>
+input[type=radio]{position:absolute;left:-9999px}.b{width:120px;cursor:pointer}</style><h1>Developer</h1><ul id=log></ul><div id=form></div><div class=b tabindex=0 onclick="log('paid')"><span>Pay now</span></div>
 <script>const Q=[["Years of experience?"],["Expected pay?","skip"],["Will you move?","Yes","No"]];let i=0;const got=[],$=(t,c)=>{const e=document.createElement(t);e.className=c||'';return e};
 const log=t=>{const l=$('li');l.textContent=t;document.getElementById('log').append(l)};
 function next(a){if(a){got.push(a);log(a)}const f=document.getElementById('form');f.innerHTML='';if(i>=Q.length){log('Applied with '+got.join(' + '));return}
@@ -260,10 +260,23 @@ async def test_a_panel_built_from_plain_blocks_is_used_like_real_buttons(page):
     assert 'Type into "the text box": 0' in user.asked[-1][2] and 'Click "Save"' in user.asked[-1][2]
     shown = await user.use("desktop_click", ref=re.search(r'"Skip this question" \[ref=(\w+)', shown)[1])
     assert "Will you move?" in shown
+    assert '- radio "Yes"' in shown, shown
     yes = re.search(r'- radio "Yes" \[ref=(\w+)', shown)[1]
     shown = await user.use("desktop_click", ref=yes)
+    assert 'button "Save"' in shown, shown
     shown = await user.use("desktop_click", ref=re.search(r'- button "Save" \[ref=(\w+)', shown)[1])
     assert "Applied with 0 + skipped + Yes" in shown
+    assert user.asked[-2][1].startswith('Click "Yes"')  # the question names the choice, although its circle is hidden far away
     # The rules about paying know such a button too
     user.says = False
     assert "did not approve" in await user.use("desktop_click", ref=await user.ref("Pay now")) and user.asked[-1][0] == "purchase"
+
+
+@pytest.mark.asyncio
+async def test_a_long_page_is_read_in_one_go_and_used_without_scrolling(page):
+    me = Person(True)
+    assert "treasure" not in await me.use("desktop_read")
+    seen = await me.use("desktop_read", whole_page=True)
+    assert "treasure is under the old tree" in seen and "You have 3 letters" in seen and "hunter-two" not in seen
+    after = await me.use("desktop_click", ref=re.search(r'"Open the chest" \[ref=(\w+)', seen)[1])
+    assert 'Clicked "Open the chest"' in after and "dug up" in await me.use("desktop_read", whole_page=True)
