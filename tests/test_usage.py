@@ -84,7 +84,8 @@ async def test_automations_stop_at_the_limit_but_reminders_and_your_own_click_go
     water = store.create("Water", "Drink", kind="interval", reminder=True)
     assert (await s.run_now(daily.id)).last_status == "skipped" and not asked
     later = await s.run_now(once.id)
-    assert later.enabled and later.next_run_at > at  # still to be done, tomorrow
+    tomorrow = f"{datetime.now() + timedelta(days=1):%Y-%m-%d}T00:05:00"
+    assert later.enabled and later.next_run_at == tomorrow  # still to be done; also right late in the evening
     assert [n["title"] for n in store.take_notices()] == ["Automations are paused for today"]  # said once
     assert (await s.run_now(water.id)).last_status == "ok"
     assert (await s.run_now(daily.id, by_hand=True)).last_status == "ok" and asked == ["Read"]

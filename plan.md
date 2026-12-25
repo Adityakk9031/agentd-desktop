@@ -1205,3 +1205,14 @@ From about 2,070 comments and the leading projects' own requests: docs/what-peop
 - **Costs** (models/usage.py): tokens under each answer; automations stop at a daily limit.
 
 Open: starting on a new email or calendar entry, a quick chat beside a long task, a backup of agentd's data.
+
+## 31. Applying for jobs, and a private window in a picture (2026-12-26)
+
+- agentd applied to two jobs on Naukri by itself, with the user's own answers; the second took 52 seconds
+  and 6 calls to the AI. It leaves a job when a question is not covered by what the user said.
+- **Controls built from plain blocks** (answer boxes, Save, Yes/No) and choices hidden far outside the screen
+  are listed and pressed like real ones. `desktop_read` with `whole_page` reads a long list at once.
+- **Pictures** black out every window lying over the one in use. Before, an editor with a `.env` file in
+  front of the browser went along to the AI provider.
+- A long task has about 100 actions and sums up what it found when it must stop.
+- Speech expects job words. Still weak: short phrases with a strong accent on the 78 MB model.

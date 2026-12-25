@@ -11,6 +11,7 @@ import re
 from typing import Any, List, Optional, Sequence, Tuple
 
 ENGLISH = ("Hey agentd, open YouTube, Spotify, Chrome, Edge, Gmail, WhatsApp, Telegram, Notepad, Calculator, Settings, Microsoft Store, Downloads. "
+           "Apply for jobs on Naukri, LinkedIn, Indeed. Full stack developer jobs in Bengaluru, Bangalore. "
            "Close this tab. New tab. Next tab. Scroll down. Volume up. Mute. Pause the music. Gaana band karo. Stop. Yes, allow it. No.")
 HINDI = "यूट्यूब खोलो, स्पॉटिफाई, क्रोम, व्हाट्सएप, जीमेल। गाना बंद करो। गाना चलाओ। आवाज़ बढ़ाओ। यह टैब बंद करो। रुको। हाँ, कर दो। नहीं, मत करो। मौसम कैसा है।"
 MAX_NAMES = 14          # more expected words cost time and help less
