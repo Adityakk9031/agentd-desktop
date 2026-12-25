@@ -28,7 +28,8 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Test mail %s</title>
 <textarea aria-label="Message" onkeydown="if(event.key=='Enter'){o.textContent='sent '+value;event.preventDefault()}"></textarea>
 <button onclick="o.textContent='sent by button'">Send</button><button onclick="o.textContent='menu open'">Menu</button>
 <button onclick="o.textContent='archived'">Archive</button>
-<p id=o role=status>nothing yet</p><div style="height:4000px"></div><p>The treasure is under the old tree</p>"""
+<p id=o role=status>nothing yet</p><div style="height:4000px"></div><table><tr><td>People</td></tr><tr><td>City</td><td>2,405,665</td></tr></table>
+<p>The treasure is under the old tree</p>"""
 
 
 def _browser():
@@ -113,6 +114,7 @@ async def test_the_page_is_read_not_the_browsers_buttons(page):
     found = await me.use("desktop_find", text="TREASURE")
     assert "1 place(s)" in found and "under the old tree" in found.split("The page now")[1] and not me.asked
     assert "not on this page" in await me.use("desktop_find", text="elephant")
+    assert "2,405,665" in (await me.use("desktop_find", text="people")).split("The page now")[0]  # what stands beside a word
 
 
 @pytest.mark.asyncio
@@ -177,3 +179,28 @@ def test_the_agent_is_told_which_browser_to_use(monkeypatch):
 
 def test_web_window_kinds_are_known():
     assert set(web_window._KINDS.values()) | set(web_window._MAYBE.values()) >= desktop.HARMLESS_KINDS
+
+
+@pytest.mark.parametrize("one, other, same", [
+    ("https://www.example.com/a/", "example.com/a", True), ("https://example.com/a#part", "example.com/a", True),
+    ("https://example.com/a?x=1", "example.com/a?x=2", False), ("http://127.0.0.1:9/done", "en.wikipedia.org/wiki/Nagpur", False)])
+def test_addresses_are_compared_as_the_bar_shows_them(one, other, same):
+    assert (web_window._plain(one) == web_window._plain(other)) == same
+
+
+@pytest.mark.asyncio
+async def test_the_page_in_front_is_read_not_one_of_another_tab(page, tmp_path):
+    """Browsers keep pages of hidden tabs around, just as large."""
+    program, profile = _browser(), tmp_path / "profile"
+    (tmp_path / "second.html").write_text(f"<title>Second {page}</title><p>This is the second page</p>" + "<p>more</p>" * 20, encoding="utf-8")
+    subprocess.Popen([program, f"--user-data-dir={profile}", "--inprivate" if "edge" in program.lower() else "--incognito",
+                      (tmp_path / "second.html").as_uri()])
+    me = Person(True)
+    for _ in range(30):
+        await asyncio.sleep(0.3)
+        if await desktop.worker().run(lambda: (desktop.worker().window.Name or "").startswith("Second")):
+            break
+    seen = await me.use("desktop_read")
+    assert "This is the second page" in seen and "You have 3 letters" not in seen
+    first = re.search(r"Test mail [^|\[]*\[ref=(\w+)\]", seen).group(1)
+    assert "You have 3 letters" in await me.use("desktop_click", ref=first) and not me.asked

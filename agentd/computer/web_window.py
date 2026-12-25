@@ -15,6 +15,7 @@ BROWSERS = {"msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "opera.exe"}
 MAX_REFS = 250
 MAX_CHARS = 14000
 MAX_FOUND = 12
+MAX_AROUND = 4
 READY_SECONDS = 10  # a page starts describing itself only once somebody asks
 
 _NAME, _TYPE, _ID, _CLASS, _OFFSCREEN, _RECT, _VALUE, _PASSWORD, _FOCUSABLE, _ENABLED = (
@@ -26,7 +27,7 @@ _DESCENDANTS = 4
 _KINDS = {50000: "button", 50031: "button", 50005: "link", 50004: "textbox", 50003: "combobox", 50002: "checkbox",
           50013: "radio", 50011: "menuitem", 50019: "tab", 50024: "treeitem", 50015: "slider", 50016: "spinner"}
 _MAYBE = {50007: "listitem", 50029: "dataitem", 50026: "item", 50025: "item", 50020: "item"}
-_TEXT, _IMAGE, _EDIT, _TAB = 50020, 50006, 50004, 50019
+_TEXT, _IMAGE, _TAB, _CELL, _GROUP = 50020, 50006, 50019, 50029, 50026
 
 
 def _client():
@@ -63,59 +64,85 @@ def is_browser(window, process_name: Callable[[Any], str]) -> bool:
         return False
 
 
-def boxes_over(window, page) -> List[Any]:
-    """Boxes the browser itself lays over the page (news about itself, offers, questions). They are pages of their own."""
-    client = _client()
-    left, top, right, bottom = _box(page)
-    out = []
-    for other in _each(window.Element.FindAllBuildCache(_DESCENDANTS, client.CreatePropertyCondition(_ID, "RootWebArea"), _request(client))):
-        box = _box(other)
-        middle = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
-        if (not other.CachedIsOffscreen and other.CachedName and box != _box(page) and 10000 < _area(box) < 0.8 * _area(_box(page))
-                and left + 40 < middle[0] < right - 40 and top - 60 < middle[1] < bottom):
-            try:
-                if client.CompareElements(client.GetRootElement(), other):
-                    continue
-                inside, walker = False, client.RawViewWalker  # a frame inside the page is part of it
-                parent = walker.GetParentElement(other)
-                for _ in range(40):
-                    if not parent:
-                        break
-                    if client.CompareElements(parent, page):
-                        inside = True
-                        break
-                    parent = walker.GetParentElement(parent)
-                if not inside:
-                    out.append(other)
-            except Exception:
+class _Parts:
+    """The pages, the address bar and the tabs of a browser window. Every search walks through the whole page, which
+    takes about a second, so one search fetches them all."""
+
+    def __init__(self, window) -> None:
+        client = _client()
+        wanted = client.CreateOrCondition(client.CreatePropertyCondition(_ID, "RootWebArea"), client.CreateOrCondition(
+            client.CreatePropertyCondition(_CLASS, "OmniboxViewViews"), client.CreatePropertyCondition(_TYPE, _TAB)))
+        self.pages: List[Any] = []
+        self.tabs: List[Any] = []
+        self.address = None
+        for element in _each(window.Element.FindAllBuildCache(_DESCENDANTS, wanted, _request(client))):
+            if element.CachedAutomationId == "RootWebArea":
+                if not element.CachedIsOffscreen:
+                    self.pages.append(element)
+            elif element.CachedClassName == "OmniboxViewViews":
+                self.address = self.address or element
+            elif re.search(r"Tab$", element.CachedClassName or "") and element.CachedName:
+                self.tabs.append(element)
+        # Pages of other tabs can still be there, as large as the one on show. The right one has the title of the
+        # window, or the address in the address bar.
+        title = " ".join((window.Name or "").split()).lower()
+        address = _plain(str(self.address.GetCachedPropertyValue(_VALUE) or "")) if self.address is not None else ""
+        large = sorted((p for p in self.pages if _area(_box(p)) > 10000), key=lambda p: -_area(_box(p)))
+
+        def fits(page) -> bool:
+            name, url = " ".join((page.CachedName or "").split()).lower(), _plain(str(page.GetCachedPropertyValue(_VALUE) or ""))
+            return bool(url and address and url == address) or bool(name and title.startswith(name))
+
+        self.page = next((p for p in large if fits(p)), None)
+        self.sure = self.page is not None
+        if self.page is None and large:  # its title may just be changing
+            self.page = large[0]
+
+    def boxes_over(self) -> List[Any]:
+        """Boxes the browser itself lays over the page (news about itself, offers, questions). They are pages of their own."""
+        if self.page is None:
+            return []
+        client, out = _client(), []
+        left, top, right, bottom = _box(self.page)
+        for other in self.pages:
+            box = _box(other)
+            middle = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+            if (other is self.page or not other.CachedName or not 10000 < _area(box) < 0.8 * _area(_box(self.page))
+                    or not (left + 40 < middle[0] < right - 40 and top - 60 < middle[1] < bottom)):
                 continue
-    return out
+            parent, inside = other, False  # a frame inside the page is part of it
+            for _ in range(40):
+                parent = client.RawViewWalker.GetParentElement(parent)
+                if not parent:
+                    break
+                if client.CompareElements(parent, self.page):
+                    inside = True
+                    break
+            if not inside:
+                out.append(other)
+        return out
 
 
-def page_of(window, wait: float = READY_SECONDS):
-    """The page on show: the largest one, as side bars are pages too. None if the browser shows none."""
-    client = _client()
-    wanted, request, end = client.CreatePropertyCondition(_ID, "RootWebArea"), _request(client), time.monotonic() + wait
+def _plain(url: str) -> str:
+    """An address as the address bar shows it: without https://, www. and the last slash."""
+    return re.sub(r"^(https?://)?(www\.)?", "", url.strip(), flags=re.IGNORECASE).split("#")[0].rstrip("/").lower()
+
+
+def parts_of(window, wait: float = READY_SECONDS) -> _Parts:
+    begun = time.monotonic()
     while True:
-        pages = [p for p in _each(window.Element.FindAllBuildCache(_DESCENDANTS, wanted, request)) if not p.CachedIsOffscreen]
-        best = max(pages, key=lambda p: _area(_box(p)), default=None)
-        if best is not None and _area(_box(best)) > 10000:
-            return best
-        if time.monotonic() > end:
-            return None
+        parts, passed = _Parts(window), time.monotonic() - begun
+        if parts.page is not None and (parts.sure or parts.address is None or passed > min(wait, 5)):
+            return parts
+        if passed > wait:
+            return parts
         time.sleep(0.25)
 
 
 def address_box(window):
+    """Only the address bar, for a quick look: it comes before the page, so this search ends early."""
     client = _client()
-    boxes = _each(window.Element.FindAllBuildCache(_DESCENDANTS, client.CreatePropertyCondition(_CLASS, "OmniboxViewViews"), _request(client)))
-    return boxes[0] if boxes else None
-
-
-def tabs_of(window) -> List[Any]:
-    client = _client()
-    found = _each(window.Element.FindAllBuildCache(_DESCENDANTS, client.CreatePropertyCondition(_TYPE, _TAB), _request(client)))
-    return [t for t in found if re.search(r"Tab$", t.CachedClassName or "") and t.CachedName]
+    return window.Element.FindFirstBuildCache(_DESCENDANTS, client.CreatePropertyCondition(_CLASS, "OmniboxViewViews"), _request(client)) or None
 
 
 def _line(element, kind: str, ref: str, secret: Callable[[str], bool]) -> str:
@@ -158,8 +185,8 @@ def look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[[
 def wait_for_change(window, seconds: float = 2.5) -> None:
     """After a click on a link: until another page is there, or for good if the link only changed this one."""
     def now() -> tuple:
-        page, address = page_of(window, 1), address_box(window)
-        return (page.CachedName if page else "", str(address.GetCachedPropertyValue(_VALUE)) if address is not None else "")
+        address = address_box(window)
+        return window.Name, str(address.GetCachedPropertyValue(_VALUE)) if address is not None else ""
 
     before, end = _steady(now), time.monotonic() + seconds
     while time.monotonic() < end:
@@ -173,9 +200,9 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
     import uiautomation as auto
 
     client = _client()
-    page = page_of(window)
+    parts = parts_of(window)
+    page, address = parts.page, parts.address
     if page is None:
-        address = address_box(window)
         if address is None:
             return None  # not a window with websites: a dialog, or an app built like a browser
         refs["d1"] = auto.Control.CreateControlFromElement(address)
@@ -188,7 +215,7 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
         if len(elements) > 8:
             break
         time.sleep(0.6)
-        page = page_of(window, 1) or page
+        page = parts_of(window, 1).page or page
 
     def add(element, kind: str, on_page: bool = True) -> str:
         ref = f"d{len(refs) + 1}"
@@ -197,16 +224,15 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
             kinds[ref] = kind
         return ref
 
-    address = address_box(window)
     top = []
     if address is not None:
         top.append(f'Address bar [ref={add(address, "address", False)}]: {address.GetCachedPropertyValue(_VALUE) or ""}')
-    tabs = tabs_of(window)
+    tabs = parts.tabs
     if tabs:
         top.append("Tabs: " + " | ".join(f'{re.sub(r" - Memory usage.*$", "", " ".join(t.CachedName.split()))[:50]} [ref={add(t, "tab")}]' for t in tabs[:15])
                    + (f" | and {len(tabs) - 15} more" if len(tabs) > 15 else ""))
 
-    for box in boxes_over(window, page):
+    for box in parts.boxes_over():
         top.append("The browser itself shows a box over the page. Deal with it first; until then the page takes no clicks or typing:")
         for part in _each(box.FindAllBuildCache(_DESCENDANTS, on_screen, _request(client)))[:60]:
             name = " ".join((part.CachedName or "").split())[:200]
@@ -272,10 +298,45 @@ def find(window, wanted: str) -> Tuple[int, List[str]]:
     return _steady(lambda: _find(window, wanted))
 
 
+def _beside(client, element, page) -> str:
+    """The words next to a short find, such as the number after "Population": the rest of its row, then the next rows."""
+    own = " ".join((element.CachedName or "").split())
+    if len(own) > 80 or element.CachedControlType == _GROUP:
+        return ""
+    walker, request, out = client.ControlViewWalker, _request(client), []
+    wanted = client.CreateOrCondition(client.CreatePropertyCondition(_TYPE, _TEXT), client.CreatePropertyCondition(_TYPE, _CELL))
+
+    def words(node) -> None:
+        for part in _each(node.FindAllBuildCache(7, wanted, request))[:25]:  # the node and all in it
+            name = " ".join((part.CachedName or "").split())
+            if name and name != own and name not in out:
+                out.append(name)
+
+    try:
+        node = element
+        for _ in range(4):
+            after = node
+            for _ in range(3):
+                after = walker.GetNextSiblingElement(after)
+                if not after:
+                    break
+                words(after)
+                if sum(map(len, out)) > 160:
+                    break
+            if sum(map(len, out)) > 12:
+                break
+            node = walker.GetParentElement(node)
+            if not node or client.CompareElements(node, page):
+                break
+    except Exception:
+        pass
+    return " ".join(out)[:200]
+
+
 def _find(window, wanted: str) -> Tuple[int, List[str]]:
     """Look for words in the whole page and bring the first place onto the screen: (how many places, what they say)."""
     client = _client()
-    page = page_of(window)
+    page = parts_of(window).page
     if page is None:
         return 0, []
     any_case_anywhere = 3  # IgnoreCase | MatchSubstring
@@ -286,6 +347,11 @@ def _find(window, wanted: str) -> Tuple[int, List[str]]:
         name = " ".join((element.CachedName or "").split())[:200]
         if name and name not in said:
             said.append(name)
+    for element in found[:MAX_AROUND]:
+        beside = _beside(client, element, page)
+        name = " ".join((element.CachedName or "").split())[:200]
+        if beside and name in said:
+            said[said.index(name)] = f"{name}  [beside it: {beside}]"
     for element in found:
         if not element.CachedIsOffscreen and _area(_box(element)):
             break  # it is on the screen already
