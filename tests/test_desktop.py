@@ -34,7 +34,7 @@ def test_password_and_security_windows_are_protected(title):
 
 
 @pytest.mark.parametrize("keys, ok", [("{Ctrl}s", True), ("{Alt}{F4}", True), ("hello", True),
-                                      ("{Ctrl}{Alt}{Del}", True), ("68*2.54{Enter}", True), ("100+18%=", True), ("rm -rf /", False), ("<script>", False)])
+                                      ("{Ctrl}{Alt}{Del}", True), ("68*2.54{Enter}", True), ("100+18%=", True), ("{+}2450=", True), ("{%}", True), ("rm -rf /", False), ("<script>", False)])
 def test_key_names_are_checked(keys, ok):
     assert bool(desktop._KEY.match(keys)) is ok
 

@@ -270,3 +270,16 @@ def test_which_files_have_an_app():
     if sys.platform != "win32":
         pytest.skip("Windows only")
     assert apps.opens_with(".txt") and apps.opens_with(".html") and apps.opens_with(".agentd-nothing") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows only")
+async def test_the_persons_own_folders_open_by_name_but_other_shell_places_do_not(home, tools, monkeypatch):
+    import os
+
+    opened = []
+    monkeypatch.setattr(os, "startfile", opened.append, raising=False)
+    assert "Opened" in await tools["open_on_computer"].ainvoke({"target": "shell:My Pictures"}) and opened == ["shell:My Pictures"]
+    for other in ("shell:startup", "shell:::{645FF040-5081-101B-9F08-00AA002F954E}", "shell:Downloads\\x.exe"):
+        await tools["open_on_computer"].ainvoke({"target": other})
+    assert len(opened) == 1

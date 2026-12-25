@@ -463,8 +463,8 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
 
     @_safe
     async def open_on_computer(target: str) -> str:
-        """Open a file, folder, web address or Windows settings page (like ms-settings:display) in its usual app on this computer. Asks the user first."""
-        is_url = re.match(r"^https?://|^ms-settings:[a-z-]*$", target or "")
+        """Open a file, folder, web address or Windows settings page (like ms-settings:display) or the user's own folder (shell:My Pictures, shell:Downloads, shell:Personal for Documents) in its usual app on this computer. Asks the user first."""
+        is_url = re.match(r"^https?://|^ms-settings:[a-z-]*$|^shell:(my )?(pictures|music|video|downloads|desktop|personal)$", target or "", re.I)
         opened = target if is_url else str(resolve_path(target))
         if not is_url and not Path(opened).exists():
             return f"ERROR: '{opened}' does not exist."

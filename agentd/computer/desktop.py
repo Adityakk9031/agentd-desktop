@@ -538,13 +538,14 @@ def _type(ref: str, text: str, press_enter: bool) -> str:
     return "Typed" + (" and pressed Enter." if press_enter and not missing else ".") + missing
 
 
-_KEY = re.compile(r"^(\{(Ctrl|Alt|Shift|Win|Enter|Esc|Tab|Back|Delete|Del|Home|End|PageUp|PageDown|Up|Down|Left|Right|F\d{1,2}|Space)\}|[A-Za-z0-9.,*/=%+-])+$")  # with what a calculator takes
+_KEY = re.compile(r"^(\{(Ctrl|Alt|Shift|Win|Enter|Esc|Tab|Back|Delete|Del|Home|End|PageUp|PageDown|Up|Down|Left|Right|F\d{1,2}|Space|[.,*/=%+-])\}|[A-Za-z0-9.,*/=%+-])+$")  # with what a calculator takes
 
 
 def _keys(keys: str) -> str:
     import uiautomation as auto
 
-    if not _KEY.match(keys or ""):
+    keys = re.sub(r"\{([.,*/=%+-])\}", r"\1", keys or "")  # {+} is meant as the plain sign
+    if not _KEY.match(keys):
         raise ValueError("Write keys like {Ctrl}s, {Alt}{F4}, {Enter} or {Win}r.")
     if re.search(r"\{Win\}l\b|\{Ctrl\}\{Alt\}\{Del", keys, re.I):
         raise Blocked("Locking or securing the computer is not allowed.")

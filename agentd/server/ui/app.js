@@ -821,7 +821,7 @@ async function loadChatApps() {
       const shown = linkCodes[app.id];
       if (shown && (Date.now() > shown.until || app.people.map((p) => p.linked_at).join() !== shown.people)) delete linkCodes[app.id];
     }
-    if (list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") {  // somebody is typing a token
+    if (inUse(list)) {
       chatAppsTimer = setTimeout(loadChatApps, 2000);
       return;
     }
@@ -921,9 +921,10 @@ function deleteButton(onConfirm, label = "Delete") {
   const button = el("button", { class: "btn small secondary danger", type: "button" }, label);
   let armed = null;
   button.addEventListener("click", () => {
-    if (armed) { clearTimeout(armed); button.disabled = true; onConfirm(); return; }
+    if (armed) { clearTimeout(armed); delete button.dataset.armed; button.disabled = true; onConfirm(); return; }
     button.textContent = `Click again to ${label.toLowerCase()}`;
-    armed = setTimeout(() => { armed = null; button.textContent = label; }, 4000);
+    button.dataset.armed = "1";
+    armed = setTimeout(() => { armed = null; delete button.dataset.armed; button.textContent = label; }, 4000);
   });
   return button;
 }
@@ -945,12 +946,16 @@ $("usage-limit").addEventListener("change", async () => {
   loadUsage();
 });
 
-async function loadAutomations() {
+// A list that refreshes itself must not swallow the first of the two clicks on Delete, or what is being typed
+const inUse = (list) => list.querySelector("[data-armed]") || (list.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type !== "checkbox");
+
+async function loadAutomations(byItself = false) {
   const list = $("automations");
   loadUsage();
   clearTimeout(automationTimer);
   try {
     const { automations } = await api("/api/automations");
+    if (byItself === true && inUse(list)) { automationTimer = setTimeout(loadAutomations, 2000, true); return; }
     if (!automations.length) {
       return list.replaceChildren(el("p", { class: "empty-note" }, "Nothing yet. Start with one of the ideas below, or tell agentd in the chat: “remind me at 6 to call home”."));
     }
@@ -983,8 +988,7 @@ async function loadAutomations() {
     }));
     // Keep the page fresh: quickly while something runs, else now and then, as anything may start by itself
     if ($("view-automations").classList.contains("active")) {
-      const armed = list.querySelector(".btn.danger:hover");  // do not redraw under a finger that is about to delete
-      automationTimer = setTimeout(loadAutomations, automations.some((a) => a.running) ? 3000 : armed ? 5000 : 15000);
+      automationTimer = setTimeout(loadAutomations, automations.some((a) => a.running) ? 3000 : 15000, true);
     }
   } catch (error) { list.replaceChildren(el("p", { class: "empty-note" }, error.message)); }
 }

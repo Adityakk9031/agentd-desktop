@@ -114,3 +114,9 @@ def test_board_styles_do_not_leak_onto_chat_messages():
             selector = selector.strip()
             if re.match(r"^\.agent\b", selector):
                 raise AssertionError(f"unscoped .agent rule: {selector}")
+
+
+def test_lists_that_refresh_themselves_keep_the_first_click_on_delete():
+    """The page was drawn anew between the two clicks, and nothing was deleted."""
+    assert JS.count("inUse(list)") == 2 and "button.dataset.armed" in JS
+    assert "setTimeout(loadAutomations, 2000, true)" in JS
