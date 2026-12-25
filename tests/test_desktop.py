@@ -232,7 +232,12 @@ def test_closing_one_of_several_tabs_leaves_the_others(monkeypatch):
         Name = "shopping.txt - Notepad"
 
     monkeypatch.setattr(desktop, "_tab_names", lambda window: ["shopping.txt", "poem.txt"])
-    assert desktop._closing(Window(), "shopping") == (True, "Close the tab shopping.txt in Notepad")
+    assert desktop._closing(Window(), "shopping") == (True, "Close only the tab shopping.txt in Notepad")
+    Window.Name = "Trains and 3 more pages - Personal - Microsoft Edge"
+    monkeypatch.setattr(desktop, "_tab_names", lambda window: ["Trains", "News"])
+    assert desktop._closing(Window(), "trains") == (True, "Close only the tab Trains in Microsoft Edge")
+    Window.Name = "shopping.txt - Notepad"
+    monkeypatch.setattr(desktop, "_tab_names", lambda window: ["shopping.txt", "poem.txt"])
     assert desktop._closing(Window(), "Notepad") == (False, "Close the window shopping.txt - Notepad with its 2 tabs")
     monkeypatch.setattr(desktop, "_tab_names", lambda window: ["shopping.txt"])
     assert desktop._closing(Window(), "shopping")[0] is False

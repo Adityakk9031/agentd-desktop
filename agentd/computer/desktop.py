@@ -680,7 +680,9 @@ def _closing(window, called: str) -> tuple:
     if len(tabs) > 1:
         said = called.lower()  # it must be the name of a tab: Word's "Home" and "Insert" are tabs too, but not documents
         if said and said not in app.lower() and said in title.lower() and any(said in tab.lower() for tab in tabs):
-            return True, f"Close the tab {title.rsplit(' - ', 1)[0][:80]} in {app}"
+            # Edge's title goes on "and 3 more pages - Personal", which would sound as if those were closed too
+            tab = re.sub(r" and \d+ more pages?( - .*)?$", "", title.rsplit(" - ", 1)[0])
+            return True, f"Close only the tab {tab[:80]} in {app}"
         return False, f"Close the window {title} with its {len(tabs)} tabs"
     return False, f"Close the window {title}"
 
