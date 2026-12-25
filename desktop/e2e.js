@@ -126,6 +126,7 @@ module.exports = `(async () => {
   });
 
   await attempt("automation", async () => {
+    const mine = () => [...document.querySelectorAll("#automations .card")].find((c) => c.querySelector(".title").textContent.startsWith("E2E check"));
     location.hash = "#automations"; await wait(600);
     $("automation-new").click();
     $("auto-name").value = "E2E check";
@@ -133,18 +134,18 @@ module.exports = `(async () => {
     $("auto-kind").value = "interval"; $("auto-kind").dispatchEvent(new Event("change"));
     const intervalFieldShown = !$("auto-every-field").hidden && $("auto-time-field").hidden;
     $("automation-form").requestSubmit();
-    const card = await waitFor(() => document.querySelector("#automations .card"), 10000);
+    const card = await waitFor(mine, 10000);
     if (!card) throw new Error("the automation did not appear: " + $("automation-error").textContent);
     const created = card.textContent.slice(0, 140);
     [...card.querySelectorAll("button")].find((b) => b.textContent === "Run now").click();
-    const result = await waitFor(() => { const r = document.querySelector("#automations .card .result"); return r && !/running now/.test(document.querySelector("#automations .card .title").textContent) ? r : null; }, 180000, 1000);
+    const result = await waitFor(() => { const c = mine(), r = c && c.querySelector(".result"); return r && !/running now/.test(c.querySelector(".title").textContent) ? r : null; }, 180000, 1000);
     if (!result) throw new Error("the run did not finish within 3 minutes");
     const text = result.textContent.slice(0, 160);
-    const del = [...document.querySelectorAll("#automations .card button")].find((b) => b.textContent === "Delete");
+    const del = [...mine().querySelectorAll("button")].find((b) => b.textContent === "Delete");
     del.click(); await wait(200);
     const armedText = del.textContent;
     del.click();
-    const gone = await waitFor(() => !document.querySelector("#automations .card"), 8000);
+    const gone = await waitFor(() => !mine(), 8000);
     if (!gone) throw new Error("the automation was not deleted");
     return { intervalFieldShown, created, result: text, armedText, deleted: true };
   });

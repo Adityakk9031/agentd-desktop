@@ -414,6 +414,7 @@ async function reminderCheck(window) {
   const before = noticeCount;
   const answer = await window.webContents.executeJavaScript(`api("/api/submit", { method: "POST", body: JSON.stringify({ task: "remind me in 6 seconds to stretch" }) }).then((r) => r.final_answer)`);
   for (let i = 0; i < 60 && noticeCount === before; i += 1) await new Promise((r) => setTimeout(r, 500));
+  await window.webContents.executeJavaScript(`api("/api/automations").then(({ automations }) => Promise.all(automations.filter((a) => a.name === "Stretch").map((a) => api("/api/automations/" + a.id, { method: "DELETE" }))))`);
   return { ok: /Stretch/.test(answer) && noticeCount > before && Notification.isSupported(), answer };
 }
 
