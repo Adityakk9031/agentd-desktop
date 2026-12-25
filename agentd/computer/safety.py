@@ -18,6 +18,34 @@ class Blocked(Exception):
 
 
 # Folders and files that hold credentials
+# Keys and tokens as they stand on a screen: known beginnings, and lines such as NAME_API_KEY=value
+_KEYS = re.compile(
+    r"\b(?:sk|pk|rk|xai|gsk|glpat|npm|hf)[-_][A-Za-z0-9_\-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bxox[abeprs]-[\w-]{10,}|"
+    r"\bAIza[\w\-]{20,}|\bAKIA[A-Z0-9]{12,}|\b\d{8,12}:AA[\w-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+    r"\b(?:[A-Z0-9]+_)*(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_[A-Z0-9]+)*\s*=\s*['\"]?[^\s'\"]{6,}")
+_KEY_NAME = re.compile(r"^\W*(?:export\s+)?(?:[A-Z0-9]+_)*(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_[A-Z0-9]+)*\s*=?\s*$")
+_KEY_FILE_SHOWN = re.compile(r"(?:^|[\s\\/*●•])(?:\.env(?:\.\w+)?|id_(?:rsa|ed25519|ecdsa)|credentials\.json|\S+\.(?:pem|pfx|kdbx))(?=$|[\s*●•])", re.I)
+
+
+def shows_key(text: str) -> bool:
+    return bool(text and _KEYS.search(text))
+
+
+def names_key(text: str) -> bool:
+    """Only the name, as when an editor shows "OPENAI_API_KEY=" and its value as two pieces: the value comes next."""
+    return bool(text and ("=" in text or "_" in text) and _KEY_NAME.match(text))
+
+
+def hide_keys(text: str) -> str:
+    """Text from the screen without the keys in it: they must not go to an AI provider."""
+    return _KEYS.sub("«key hidden»", text)
+
+
+def shows_key_file(title: str) -> bool:
+    """Whether a window's title says that a file with keys is open in it."""
+    return bool(_KEY_FILE_SHOWN.search(title or ""))
+
+
 _SECRET_DIRS = {".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".password-store"}
 _SECRET_FILE = re.compile(
     r"(^\.env(\..*)?$|^id_(rsa|dsa|ecdsa|ed25519)|\.pem$|\.key$|\.pfx$|\.p12$|\.kdbx$|^credentials(\..*)?$|"

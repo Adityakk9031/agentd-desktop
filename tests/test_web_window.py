@@ -280,3 +280,44 @@ async def test_a_long_page_is_read_in_one_go_and_used_without_scrolling(page):
     assert "treasure is under the old tree" in seen and "You have 3 letters" in seen and "hunter-two" not in seen
     after = await me.use("desktop_click", ref=re.search(r'"Open the chest" \[ref=(\w+)', seen)[1])
     assert 'Clicked "Open the chest"' in after and "dug up" in await me.use("desktop_read", whole_page=True)
+
+
+KEYS = """<!doctype html><meta charset=utf-8><title>Notes %s</title><body style="background:#fff;font:20px monospace"><p>Shopping list</p>
+<div><span style="background:#f00;color:#f00">XAI_API_KEY=</span><span style="background:#f00;color:#f00">xai-abcdefghijklmnop1234</span></div><div><span>MY_TOKEN</span><span>=</span><span style="background:#f00;color:#f00">oddvalue99</span></div>
+<p style="background:#f00;color:#f00">ghp_abcdefghij0123456789ABCD</p><p>Milk</p>"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", [KEYS], indirect=True)
+async def test_keys_on_the_screen_never_leave_the_computer(page):
+    """A file with keys was open in the very window agentd looked at first."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    me = Person(True)
+    seen = await me.use("desktop_read")
+    assert "Shopping list" in seen and "Milk" in seen and "abcdefghij" not in seen and "key hidden" in seen
+    w = desktop.worker()
+    picture = Image.open(io.BytesIO(base64.b64decode(await w.run(desktop._picture)))).convert("RGB")
+    assert sum(1 for r, g, b in picture.getdata() if r > 200 and g < 60 and b < 60) < 40  # their rows are black
+
+
+@pytest.mark.parametrize("text, key", [
+    ("OPENAI_API_KEY=abc123def456", True), ("sk-ant-REDACTED", True), ("github_pat_11ABCDEFG0123456789ab", True),
+    ("123456789:AAabcdefghijklmnopqrstuvwxyz0123456", True), ("Total: 5 KEY points", False), ("MONKEY = banana", False),
+    ("https://www.naukri.com/job-listings-software-engineer-221226010572", False), ("sk-7", False),
+])
+def test_what_counts_as_a_key(text, key):
+    from agentd.computer.safety import hide_keys, shows_key
+
+    assert shows_key(text) is key and (hide_keys(text) != text) is key
+
+
+@pytest.mark.parametrize("title, yes", [(".env - agentd - Visual Studio Code", True), ("● .env.local - Editor", True), ("server.pem - Notepad", True),
+                                        ("environment.txt - Notepad", False), ("What is .envoy? - Edge", False)])
+def test_windows_with_a_key_file_are_not_photographed(title, yes):
+    from agentd.computer.safety import shows_key_file
+
+    assert shows_key_file(title) is yes

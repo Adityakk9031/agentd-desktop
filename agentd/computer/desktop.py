@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from agentd.computer import web_window
 from agentd.computer.browser import COMMITS, NOT_A_COMMIT, PURCHASE
 from agentd.computer.overlay import glide_to, hide_frame_soon, point_at, show_frame
-from agentd.computer.safety import Blocked, check_url
+from agentd.computer.safety import Blocked, check_url, hide_keys, names_key, shows_key, shows_key_file
 from agentd.computer.takeover import UserTookOver, takeover
 from agentd.safety.gate import ActionGate
 
@@ -812,6 +812,22 @@ def _password_boxes(window) -> List[Any]:
         return []
 
 
+def _key_rows(window) -> List[Any]:
+    """Where keys and tokens stand in a window, so that pictures sent to the model never show them. The whole rest of the
+    row is taken: editors often split a line into pieces."""
+    client = web_window._client()
+    kinds = client.CreatePropertyCondition(30003, 50020)  # text; then boxes, documents, list items and blocks
+    for number in (50004, 50030, 50007, 50026):
+        kinds = client.CreateOrCondition(kinds, client.CreatePropertyCondition(30003, number))
+    right, rows = _rect(window)[2], []
+    for part in web_window._each(window.Element.FindAllBuildCache(4, kinds, web_window._request(client))):
+        if shows_key(part.CachedName or "") or names_key(part.CachedName or "") or shows_key(str(part.GetCachedPropertyValue(30045) or "")):
+            box = part.CachedBoundingRectangle
+            if box.right > box.left and box.bottom > box.top:
+                rows.append((box.left - 4, box.top - 3, right, box.bottom + 3))
+    return rows
+
+
 def _covering(window) -> List[Any]:
     """Where windows of other programs lie over this one. A picture of the screen would show them too: once an editor
     with a file full of keys was in front of the browser agentd worked in."""
@@ -856,6 +872,8 @@ def _picture(region=None) -> str:
 
     window = _current_window()
     _check_window(window)
+    if shows_key_file(window.Name):
+        raise Blocked("A file with keys or passwords is open in this window, so no picture of it is taken. Switch to the window you need.")
     left, top, right, bottom = _rect(window)
     width, height = right - left, bottom - top
     x1, y1, x2, y2 = region or (0, 0, SCALE, SCALE)
@@ -868,7 +886,7 @@ def _picture(region=None) -> str:
     image = ImageGrab.grab(bbox=box, all_screens=True).convert("RGBA")
     covered += _covering(window)  # one may have come to the front in between
     worker().covered = any(b[0] < box[2] and b[2] > box[0] and b[1] < box[3] and b[3] > box[1] for b in covered)
-    for b in _password_boxes(window) + covered:
+    for b in _password_boxes(window) + _key_rows(window) + covered:
         ImageDraw.Draw(image).rectangle((b[0] - box[0], b[1] - box[1], b[2] - box[0], b[3] - box[1]), fill=(0, 0, 0, 255))
     longest = max(image.size)
     factor = 1280 / longest if longest > 1280 else min(2.0, 900 / longest) if region else 1.0  # zoom enlarges small areas
@@ -1101,7 +1119,10 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
     def guarded(func):
         async def wrapper(**kwargs):
             try:
-                return await func(**kwargs)
+                result = await func(**kwargs)
+                if isinstance(result, str):
+                    return hide_keys(result)
+                return [{**part, "text": hide_keys(part["text"])} if part.get("type") == "text" else part for part in result] if isinstance(result, list) else result
             except Blocked as exc:
                 return f"BLOCKED: {exc}"
             except UserTookOver as exc:
