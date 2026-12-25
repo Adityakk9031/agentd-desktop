@@ -127,6 +127,10 @@ module.exports = `(async () => {
 
   await attempt("automation", async () => {
     const mine = () => [...document.querySelectorAll("#automations .card")].find((c) => c.querySelector(".title").textContent.startsWith("E2E check"));
+    // What an earlier check that failed left behind; from source this is the developer's own list, so only these
+    for (const old of (await api("/api/automations")).automations) {
+      if (old.name === "E2E check" || old.name === "Stretch") await api("/api/automations/" + old.id, { method: "DELETE" });
+    }
     location.hash = "#automations"; await wait(600);
     $("automation-new").click();
     $("auto-name").value = "E2E check";
