@@ -138,8 +138,42 @@ _UTF8 = ("try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false 
          "{ $PSDefaultParameterValues[$c + ':Encoding'] = 'UTF8' }; ")
 
 
-def _end_tree(process: subprocess.Popen) -> None:
+class _Job:
+    """Windows keeps a command and everything it starts together in a job, so all of it can be ended at once, also on a
+    busy computer. Without an end, programs it opened for the user stay open."""
+
+    def __init__(self, process: subprocess.Popen) -> None:
+        self.handle = None
+        if sys.platform != "win32":
+            return
+        import ctypes
+        from ctypes import wintypes
+
+        self._kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        self._kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+        self._kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        self._kernel.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        self._kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = self._kernel.CreateJobObjectW(None, None)
+        if handle and self._kernel.AssignProcessToJobObject(handle, int(process._handle)):
+            self.handle = handle
+        elif handle:
+            self._kernel.CloseHandle(handle)
+
+    def end(self) -> bool:
+        return bool(self.handle and self._kernel.TerminateJobObject(self.handle, 1))
+
+    def close(self) -> None:
+        if self.handle:
+            self._kernel.CloseHandle(self.handle)
+            self.handle = None
+
+
+def _end_tree(process: subprocess.Popen, job: _Job) -> None:
     """End a command and every program it started."""
+    if job.end():
+        return
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, stdin=subprocess.DEVNULL,
                        creationflags=subprocess.CREATE_NO_WINDOW)
@@ -161,20 +195,24 @@ def run_shell(command: str, cwd: str, timeout: float, stop: threading.Event) -> 
         argv, options = ["bash", "-lc", command], {"start_new_session": True}
     process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                encoding="utf-8", errors="replace", **options)
-    end = time.monotonic() + timeout
-    while True:
-        try:
-            output, errors = process.communicate(timeout=0.25)
-            return process.returncode, output or "", errors or ""
-        except subprocess.TimeoutExpired:
-            if not stop.is_set() and time.monotonic() < end:
-                continue
-        _end_tree(process)
-        try:
-            output, errors = process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:  # something outside the tree still holds the output
-            output, errors = "", ""
-        return None, output or "", errors or ""
+    job = _Job(process)
+    try:
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                output, errors = process.communicate(timeout=0.25)
+                return process.returncode, output or "", errors or ""
+            except subprocess.TimeoutExpired:
+                if not stop.is_set() and time.monotonic() < end:
+                    continue
+            _end_tree(process, job)
+            try:
+                output, errors = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:  # something outside the tree still holds the output
+                output, errors = "", ""
+            return None, output or "", errors or ""
+    finally:
+        job.close()
 
 
 def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:

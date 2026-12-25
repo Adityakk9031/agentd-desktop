@@ -64,3 +64,15 @@ def test_stop_ends_the_command_that_is_running(tmp_path, monkeypatch):
 
     asyncio.run(press_stop())
     assert (tmp_path / "begun.txt").exists() and not (tmp_path / "late.txt").exists()
+
+
+@windows
+def test_a_program_the_command_opened_for_the_user_stays_open(tmp_path):
+    psutil = pytest.importorskip("psutil")
+    code, output, errors = run("(Start-Process ping -ArgumentList '-n 30 127.0.0.1' -WindowStyle Hidden -PassThru).Id", tmp_path)
+    number = int(output.strip())
+    try:
+        assert code == 0 and psutil.pid_exists(number)
+    finally:
+        if psutil.pid_exists(number):
+            psutil.Process(number).kill()
