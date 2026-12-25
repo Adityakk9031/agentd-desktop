@@ -75,7 +75,9 @@ def build_chat_model(spec: ModelSpec):
             f"Model {spec.id} needs an API key in {' or '.join(spec.key_envs())}"
         )
     try:
-        return init_chat_model(spec.model, model_provider=spec.provider, **_kwargs(spec))
+        from agentd.models.usage import Counter
+
+        return init_chat_model(spec.model, model_provider=spec.provider, callbacks=[Counter(spec.id)], **_kwargs(spec))
     except ImportError as exc:
         raise _missing_package_error(spec, exc) from exc
     except ValueError as exc:

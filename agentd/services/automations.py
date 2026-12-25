@@ -61,6 +61,7 @@ class Automation:
     weekdays: List[int] = field(default_factory=list)  # daily only: 0=Mon..6=Sun; empty = every day
     effort: str = ""         # "low" | "medium" | "high"; "" = the model's default
     access: str = "ask"      # "ask": changes are declined (nobody is there); "smart": a reviewer approves routine ones
+    between: str = ""        # interval only: "08:00-22:00", so that nothing rings at night
     at: str = ""             # once only: 2026-12-31T18:00, local time
     event: str = ""          # event only: "folder" | "app" | "start"
     watch: str = ""          # event only: the folder, or the app's name
@@ -88,7 +89,7 @@ MAX_LATE = timedelta(hours=12)  # a run missed while the computer slept still st
 _FIELDS = set(Automation.__dataclass_fields__)
 # What the person chooses; everything else is agentd's own bookkeeping
 SETTINGS = ("name", "task", "mode", "kind", "every_minutes", "daily_time", "model", "weekdays", "effort", "access",
-            "at", "event", "watch", "reminder", "notify", "until_found", "phone")
+            "between", "at", "event", "watch", "reminder", "notify", "until_found", "phone")
 
 
 def describe_schedule(a: Automation) -> str:
@@ -106,10 +107,30 @@ def describe_schedule(a: Automation) -> str:
         if days == [5, 6]:
             return f"Every weekend at {a.daily_time}"
         return f"{', '.join(DAY_NAMES[d] for d in days)} at {a.daily_time}"
-    if a.every_minutes % 60 == 0:
-        hours = a.every_minutes // 60
-        return "Every hour" if hours == 1 else f"Every {hours} hours"
-    return f"Every {a.every_minutes} minutes"
+    hours = a.every_minutes // 60
+    every = f"Every {a.every_minutes} minutes" if a.every_minutes % 60 else "Every hour" if hours == 1 else f"Every {hours} hours"
+    return every + (f", from {a.between.replace('-', ' to ')}" if a.between else "")
+
+
+def _hours(between: str) -> tuple:
+    """("08:00-22:00") -> its two times, in minutes after midnight."""
+    found = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*", between)
+    start, end = (int(found[1]) * 60 + int(found[2]), int(found[3]) * 60 + int(found[4])) if found else (0, 0)
+    if start == end or max(start, end) > 24 * 60 or start == 24 * 60:
+        raise ValueError(between)
+    return start, end
+
+
+def _within(moment: datetime, between: str) -> datetime:
+    """This moment, or when the allowed hours begin again. They may go over midnight."""
+    if not between:
+        return moment
+    start, end = _hours(between)
+    minute = moment.hour * 60 + moment.minute
+    if (start <= minute < end) if start < end else (minute >= start or minute < end):
+        return moment
+    begin = moment.replace(hour=start // 60, minute=start % 60, second=0, microsecond=0)
+    return begin if begin > moment else begin + timedelta(days=1)
 
 
 def next_run(a: Automation, now: datetime) -> Optional[datetime]:
@@ -120,7 +141,7 @@ def next_run(a: Automation, now: datetime) -> Optional[datetime]:
         at = datetime.fromisoformat(a.at)
         return at if at > now else None
     if a.kind == "interval":
-        return now + timedelta(minutes=a.every_minutes)
+        return _within(now + timedelta(minutes=a.every_minutes), a.between)
     hour, minute = (int(part) for part in a.daily_time.split(":"))
     allowed = set(a.weekdays or []) or set(range(7))
     candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -163,6 +184,12 @@ def _checked(settings: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     s["every_minutes"] = int(s["every_minutes"])
     if s["kind"] == "interval" and s["every_minutes"] < MIN_INTERVAL_MINUTES:
         raise AutomationError(f"The shortest interval is {MIN_INTERVAL_MINUTES} minutes.")
+    s["between"] = str(s["between"] or "").strip() if s["kind"] == "interval" else ""
+    if s["between"]:
+        try:
+            s["between"] = "-".join(f"{m // 60:02}:{m % 60:02}" for m in _hours(s["between"]))
+        except ValueError:
+            raise AutomationError("The hours must look like 08:00-22:00.")
     if s["kind"] == "daily":
         try:
             hour, minute = (int(part) for part in str(s["daily_time"]).split(":"))
@@ -291,6 +318,8 @@ class AutomationStore:
             coming = min(soon, coming) if coming else soon
         elif status == "failed":
             a.tries = 0
+        elif status == "skipped" and a.kind == "once":  # today's limit is used up: it is still to be done
+            again, coming = True, (now + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
         if (a.kind == "once" and not again) or (a.until_found and status == "ok"):
             a.enabled = False  # it has done what it was for
         a.next_run_at = _stamp(coming) if a.enabled else None
@@ -379,6 +408,7 @@ class AutomationScheduler:
         self.to_phone = to_phone
         self.running: set = set()
         self.events = Events()
+        self._limit_told = ""
         self._loop_task: Optional[asyncio.Task] = None
         self._tasks: set = set()
 
@@ -408,17 +438,17 @@ class AutomationScheduler:
         for automation_id, because in (await asyncio.to_thread(self.events.look, waiting, set(self.running))).items():
             self.launch(automation_id, because)
 
-    def launch(self, automation_id: str, because: str = "") -> bool:
-        """Start a run in the background. False if it is already running."""
+    def launch(self, automation_id: str, because: str = "", by_hand: bool = False) -> bool:
+        """Start a run in the background. False if it is already running. by_hand: the person clicked Run now."""
         if automation_id in self.running:
             return False
         self.running.add(automation_id)
-        task = asyncio.create_task(self.run_now(automation_id, _claimed=True, because=because))
+        task = asyncio.create_task(self.run_now(automation_id, _claimed=True, because=because, by_hand=by_hand))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return True
 
-    async def run_now(self, automation_id: str, _claimed: bool = False, because: str = "") -> Optional[Automation]:
+    async def run_now(self, automation_id: str, _claimed: bool = False, because: str = "", by_hand: bool = False) -> Optional[Automation]:
         automation = self.store.get(automation_id)
         if automation is None:
             self.running.discard(automation_id)
@@ -428,7 +458,7 @@ class AutomationScheduler:
                 return automation
             self.running.add(automation_id)
         try:
-            status, answer = await self._do(automation, because)
+            status, answer = await self._do(automation, because, by_hand)
         finally:
             self.running.discard(automation_id)
         if status == "ok" and automation.notify == "news" and _is_nothing_new(answer):
@@ -438,10 +468,15 @@ class AutomationScheduler:
             await self._tell(done, status, answer)
         return done
 
-    async def _do(self, automation: Automation, because: str) -> tuple:
+    async def _do(self, automation: Automation, because: str, by_hand: bool = False) -> tuple:
         """Run it once; returns (status, answer)."""
         if automation.reminder:
             return "ok", automation.task + _late(automation)
+        from agentd.models import usage
+
+        if usage.over_limit() and not by_hand:
+            return "skipped", (f"Not run: today's limit of {usage.limit():,} tokens for automations is used up. It goes on tomorrow. "
+                               "You can change the limit under Automations, or run it now yourself.")
         logger.info(f"Automation '{automation.name}' starting (model: {automation.model or 'default'})")
         from agentd.models.config import reset_effort, reset_model_override, set_effort, set_model_override
 
@@ -461,16 +496,30 @@ class AutomationScheduler:
                 reset_effort(effort_token)
 
     async def _tell(self, a: Automation, status: str, answer: str) -> None:
-        if a.notify == "never" or status == "quiet" or (status == "failed" and a.tries):  # tries: it will be tried again soon
+        if status == "skipped":  # the limit: said once a day, not for every automation
+            day = f"{datetime.now():%Y-%m-%d}"
+            if self._limit_told == day:
+                return
+            self._limit_told = day
+        elif a.notify == "never" or status == "quiet" or (status == "failed" and a.tries):  # tries: it will be tried again soon
             return
         title = f"Reminder: {a.name}" if a.reminder and a.name != a.task[:80] else "Reminder" if a.reminder else \
-            f"{a.name} did not work" if status == "failed" else a.name
-        self.store.add_notice(a.id, title, answer)
+            f"{a.name} did not work" if status == "failed" else "Automations are paused for today" if status == "skipped" else a.name
+        self.store.add_notice(a.id, title, answer if a.reminder else _plain(answer, links=False))
         if a.phone and self.to_phone is not None:
             try:
-                await self.to_phone(f"{title}\n\n{answer}")
+                await self.to_phone(f"{title}\n\n{answer if a.reminder else _plain(answer, links=True)}")
             except Exception as exc:
                 logger.warning(f"Could not send '{a.name}' to the phone: {type(exc).__name__}")
+
+
+def _plain(text: str, links: bool) -> str:
+    """An answer without the signs of its formatting, which notifications and chat apps show as they are."""
+    text = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1: \2" if links else r"\1", text)
+    text = re.sub(r"^[ \t]*\|?[ \t:|-]*-{3,}[ \t:|-]*$\n?", "", text, flags=re.M)  # the line under a table's head
+    text = re.sub(r"^[ \t]*\|(.*)\|[ \t]*$", lambda row: " · ".join(cell.strip() for cell in row[1].split("|")), text, flags=re.M)
+    text = re.sub(r"^#{1,6}[ \t]+", "", text, flags=re.M)
+    return re.sub(r"\*\*|__|`", "", text).strip()
 
 
 def _late(a: Automation) -> str:
@@ -485,11 +534,11 @@ def build_schedule_tools(gate: Any, store: Optional[AutomationStore] = None) -> 
     from langchain_core.tools import StructuredTool
 
     async def schedule_task(name: str, task: str, time: str = "09:00", days: Optional[List[str]] = None, every_minutes: int = 0,
-                            once_at: str = "", in_minutes: int = 0, when_file_in: str = "", when_app_opens: str = "",
+                            between: str = "", once_at: str = "", in_minutes: int = 0, when_file_in: str = "", when_app_opens: str = "",
                             reminder: bool = False, tell: str = "always", stop_when_found: bool = False,
                             to_phone: bool = False, may_change_things: bool = False) -> str:
         """Have agentd do something later, again and again, or when something happens, while it is running. name: a short title. task: the whole instruction, understandable on its own later; for a reminder, the text to tell them.
-        When, give one: time HH:MM with days (any of mon..sun, empty = every day) | every_minutes: 5 or more | once_at: YYYY-MM-DDTHH:MM on this computer's clock | in_minutes: once, from now | when_file_in: a folder; runs for each new file there | when_app_opens: an app's name.
+        When, give one: time HH:MM with days (any of mon..sun, empty = every day) | every_minutes: 5 or more, with between: "08:00-22:00" to keep the night quiet (do so for reminders and anything that need not wake them) | once_at: YYYY-MM-DDTHH:MM on this computer's clock | in_minutes: once, from now | when_file_in: a folder; runs for each new file there | when_app_opens: an app's name.
         reminder: true to only tell them the text, without doing anything. tell: "always", or "news" to stay quiet until there is something new or the condition is met (price watches, "tell me when"), or "never". stop_when_found: with news, stop after telling them once. to_phone: also send it to their linked phone. may_change_things: true only if the task must create, change or send something; else it only reads and reports."""
         try:
             weekdays = [[d.lower() for d in DAY_NAMES].index(day.strip().lower()[:3]) for day in days or []]
@@ -503,7 +552,7 @@ def build_schedule_tools(gate: Any, store: Optional[AutomationStore] = None) -> 
         elif when_file_in or when_app_opens:
             settings.update(kind="event", event="folder" if when_file_in else "app", watch=when_file_in or when_app_opens)
         elif every_minutes:
-            settings.update(kind="interval", every_minutes=every_minutes)
+            settings.update(kind="interval", every_minutes=every_minutes, between=between)
         try:
             plan = Automation(id="", **_checked(settings, now))
         except AutomationError as exc:

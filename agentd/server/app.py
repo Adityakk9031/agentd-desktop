@@ -209,6 +209,7 @@ class SubmitResponse(BaseModel):
     agents: Optional[list[Dict[str, Any]]] = None
     actions: Optional[list[Dict[str, Any]]] = None
     model: Optional[str] = None
+    usage: Optional[Dict[str, int]] = None  # the AI's tokens: calls, read, cached (part of read), written
     journal: Optional[str] = None  # the steps really taken; the app sends them back with follow-ups
 
 
@@ -610,6 +611,7 @@ class AutomationRequest(BaseModel):
     mode: str = "single"
     kind: str = "daily"  # "once" | "daily" | "interval" | "event"
     at: str = ""  # once only: 2026-12-31T18:00
+    between: str = ""  # interval only: "08:00-22:00"
     event: str = ""  # event only: "folder" | "app" | "start"
     watch: str = ""  # event only: the folder, or the app's name
     reminder: bool = False  # only tell the text; no agent runs
@@ -681,6 +683,26 @@ async def automation_runs(automation_id: str):
     return {"runs": automation_store.runs(automation_id)}
 
 
+class UsageLimit(BaseModel):
+    limit: int  # tokens a day at which automations stop; 0 = no limit
+
+
+@app.get("/api/usage")
+async def usage():
+    """The AI's tokens today, this month and by model, and the limit for automations."""
+    from agentd.models.usage import summary
+
+    return summary()
+
+
+@app.put("/api/usage")
+async def set_usage_limit(request: UsageLimit):
+    from agentd.models.usage import set_limit, summary
+
+    set_limit(request.limit)
+    return summary()
+
+
 @app.post("/api/notices/take")
 async def take_notices():
     """What automations have to tell and nobody was shown yet. Each is given out once: the desktop app shows it."""
@@ -701,7 +723,7 @@ async def run_automation(automation_id: str):
         raise HTTPException(status_code=404, detail="Automation not found")
     if scheduler is None:
         raise HTTPException(status_code=503, detail="Scheduler not running")
-    scheduler.launch(automation_id)
+    scheduler.launch(automation_id, by_hand=True)
     return _automation_json(automation_store.get(automation_id))
 
 
@@ -798,6 +820,9 @@ async def submit_task(request: TaskRequest, http_request: Request):
             done = await _instant(request)
             if done is not None:
                 return done
+        from agentd.models.usage import count_task
+
+        used = count_task()  # the run started below adds to it
         # Stop means stop: when the app cancels the request, the run is cancelled.
         from agentd.models.config import reset_effort, set_effort
         from agentd.safety.gate import ActionGate
@@ -830,6 +855,7 @@ async def submit_task(request: TaskRequest, http_request: Request):
                 gate.cancel_all()
                 run.cancel()
 
+        result = {**result, "usage": used}
         return SubmitResponse(**{name: result[name] for name in SubmitResponse.model_fields if result.get(name) is not None})
 
     except HTTPException:

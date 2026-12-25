@@ -116,6 +116,22 @@ def test_setting_a_reminder_says_when(store):
     assert a.reminder and a.kind == "once" and not a.phone and set_reminder("hello", store) is None
 
 
+@pytest.mark.parametrize("now, between, coming", [
+    (NOW, "08:00-22:00", "2026-12-25T18:20:00"), (NOW.replace(hour=21), "8:00-22:00", "2026-12-26T08:00:00"),
+    (NOW.replace(hour=3), "08:00-22:00", "2026-12-25T08:00:00"), (NOW.replace(hour=23), "22:00-06:00", "2026-12-26T01:20:00"),
+    (NOW.replace(hour=5), "22:00-06:00", "2026-12-25T22:00:00"), (NOW.replace(hour=21), "08:00-24:00", "2026-12-25T23:20:00"),
+])
+def test_nothing_rings_outside_the_hours(store, now, between, coming):
+    a = store.create("Water", "Drink", kind="interval", every_minutes=120, between=between, reminder=True, now=now)
+    assert a.next_run_at == coming and " to " in a.as_dict()["schedule"]
+
+
+@pytest.mark.parametrize("between", ["8-22", "08:00-08:00", "25:00-26:00", "night", "24:00-08:00"])
+def test_wrong_hours_are_explained(store, between):
+    with pytest.raises(AutomationError, match="08:00-22:00"):
+        store.create("Water", "Drink", kind="interval", between=between)
+
+
 # --------------------------------------------------------------- only when there is something new
 
 
@@ -349,3 +365,11 @@ def test_the_page_can_make_change_and_look_at_automations(monkeypatch, store):
     assert client.patch(f"/api/automations/{made['id']}", json={"enabled": True}).status_code == 200
     said = client.post("/api/submit", json={"task": "remind me in 10 minutes to stretch"}).json()
     assert "Stretch" in said["final_answer"] and len(store.list()) == 2
+
+
+def test_notices_and_phone_messages_have_no_formatting_signs():
+    from agentd.services.automations import _plain
+
+    said = "# News\n**Rain:** 7% ([IMD](https://imd.test/x))\n\n| Shop | Price |\n|---|---|\n| A | `899` |\n- 5 * 3 = 15, a_b"
+    assert _plain(said, links=False) == "News\nRain: 7% (IMD)\n\nShop · Price\nA · 899\n- 5 * 3 = 15, a_b"
+    assert "IMD: https://imd.test/x" in _plain(said, links=True)

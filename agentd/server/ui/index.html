@@ -148,6 +148,9 @@
                   <option value="720">12 hours</option>
                 </select>
               </label>
+              <label id="auto-between-field" hidden>Only between
+                <span class="between"><input id="auto-from" type="time" aria-label="from"> <input id="auto-to" type="time" aria-label="to"></span>
+              </label>
               <label id="auto-watch-field" hidden><span id="auto-watch-label">Folder</span>
                 <input id="auto-watch" type="text" placeholder="Downloads" spellcheck="false">
               </label>
@@ -217,6 +220,17 @@
         <h3 class="part">Ready to use</h3>
         <p class="muted">Choose one, change what is in [brackets], and create it.</p>
         <div id="automation-ideas" class="ideas"></div>
+        <h3 class="part">What it costs</h3>
+        <p id="usage-numbers" class="muted"></p>
+        <label class="limit">Stop automations for the day after
+          <select id="usage-limit">
+            <option value="500000">500k tokens</option>
+            <option value="1000000">1 million tokens</option>
+            <option value="2000000">2 million tokens</option>
+            <option value="5000000">5 million tokens</option>
+            <option value="0">No limit</option>
+          </select>
+        </label>
       </div>
     </section>
 

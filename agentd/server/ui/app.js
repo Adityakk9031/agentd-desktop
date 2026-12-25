@@ -311,6 +311,17 @@ function learnButton() {
     } }, "Save as skill");
 }
 
+const tokens = (n) => n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k` : `${(n / 1e6).toFixed(1)}M`;
+
+// What this answer took: most of a long task is read again and again from the provider's cache, which costs far less
+function usageNote(result) {
+  if (result.model === "instant") return el("span", {}, "Done without the AI, no cost");
+  const u = result.usage;
+  if (!u || !u.calls) return null;
+  return el("span", { title: `${u.calls} calls to the AI. Read: ${tokens(u.read)}, of that ${tokens(u.cached)} from the cheaper cache. Written: ${tokens(u.written)}.` },
+    `${tokens(u.read + u.written)} tokens` + (u.cached ? `, ${Math.round(100 * u.cached / (u.read || 1))}% at the cheaper cache price` : ""));
+}
+
 function renderResult(result) {
   const text = result.final_answer || "Done.";
   const issues = result.issues || [];
@@ -324,7 +335,7 @@ function renderResult(result) {
   // Tasks with several steps can be kept as a skill (Hermes Agent's /learn): the agent writes it, you approve it
   const learnable = !result.agents && (result.actions || []).filter((x) => x.ok !== false).length >= 2;
   parts.push(el("div", { class: "body answer" }, renderMarkdown(text), copyButton(text), learnable ? learnButton() : null));
-  parts.push(el("div", { class: "meta" }, result.failed ? pill("Not finished", "fail") : null));
+  parts.push(el("div", { class: "meta" }, result.failed ? pill("Not finished", "fail") : null, usageNote(result)));
   if (result.actions && result.actions.length) {
     const failed = result.actions.filter((a) => a.ok === false).length;
     parts.push(el("details", {}, el("summary", {},
@@ -919,8 +930,24 @@ function deleteButton(onConfirm, label = "Delete") {
 
 let automationTimer = null;
 
+async function loadUsage() {
+  try {
+    const u = await api("/api/usage");
+    $("usage-numbers").textContent = `The AI has used ${tokens(u.today)} tokens today and ${tokens(u.month)} this month. Your provider's page shows the price.`;
+    $("usage-numbers").title = Object.entries(u.models).map(([name, n]) => `${name}: ${tokens(n)}`).join("\n");
+    if (![...$("usage-limit").options].some((o) => o.value === String(u.limit))) $("usage-limit").append(el("option", { value: u.limit }, tokens(u.limit) + " tokens"));
+    $("usage-limit").value = String(u.limit);
+    $("usage-limit").disabled = u.fixed;
+  } catch { $("usage-numbers").textContent = ""; }
+}
+$("usage-limit").addEventListener("change", async () => {
+  try { await api("/api/usage", { method: "PUT", body: JSON.stringify({ limit: Number($("usage-limit").value) }) }); } catch { /* shown anew below */ }
+  loadUsage();
+});
+
 async function loadAutomations() {
   const list = $("automations");
+  loadUsage();
   clearTimeout(automationTimer);
   try {
     const { automations } = await api("/api/automations");
@@ -947,7 +974,7 @@ async function loadAutomations() {
         a.reminder && a.task === a.name ? null : el("p", {}, a.task),
         el("p", { class: "muted" }, a.schedule + (a.enabled && a.next_run_at && (a.kind !== "once" || a.tries) ? ` · next run ${when(a.next_run_at)}` : "")),
         a.last_run_at ? el("div", { class: "result" },
-          el("div", {}, pill(last[0], last[1]), " last run " + when(a.last_run_at)), a.last_result || "") : null,
+          el("div", {}, pill(last[0], last[1]), " last run " + when(a.last_run_at)), renderMarkdown(a.last_result || "")) : null,
         a.last_run_at ? pastRuns(a, statusPill) : null,
         el("div", { class: "actions" },
           el("button", { class: "btn small secondary", type: "button", onclick: () => openAutomationForm(a) }, "Edit"),
@@ -969,7 +996,7 @@ function pastRuns(a, pills) {
   const fill = async () => {
     try {
       const { runs } = await api(`/api/automations/${a.id}/runs`);
-      box.replaceChildren(...(runs.length > 1 ? runs.slice(1).map((run) => el("div", { class: "past" }, pill(...(pills[run.status] || [run.status])), ` ${when(run.at)}\n`, run.result))
+      box.replaceChildren(...(runs.length > 1 ? runs.slice(1).map((run) => el("div", { class: "past" }, pill(...(pills[run.status] || [run.status])), ` ${when(run.at)}`, renderMarkdown(run.result)))
         : [el("p", { class: "muted" }, "Only the run above so far.")]));
     } catch (error) { box.replaceChildren(el("p", { class: "note fail" }, error.message)); }
   };
@@ -1000,7 +1027,7 @@ const IDEAS = [
     task: "Look at which files in my Documents, Desktop and Downloads folders I changed last. Tell me in three lines what I was working on and what might still be open." },
   { name: "Weekly PC check-up", about: "Disk, memory and what fills them. Deletes nothing.", kind: "daily", daily_time: "11:00", weekdays: [6], access: "smart",
     task: "Check this computer without changing or deleting anything: free disk space, the five biggest folders in my user folder, and the five programs using the most memory. Tell me in simple words what I could do about it." },
-  { name: "Drink water", about: "Every two hours. No AI, no cost.", reminder: true, kind: "interval", every_minutes: 120, task: "Drink a glass of water and stand up for a minute." },
+  { name: "Drink water", about: "Every two hours in the day. No AI, no cost.", reminder: true, kind: "interval", every_minutes: 120, between: "08:00-22:00", task: "Drink a glass of water and stand up for a minute." },
 ];
 
 let editing = null;  // the id of the automation being changed
@@ -1009,7 +1036,7 @@ function showAutomationFields() {
   const kind = $("auto-kind").value, reminder = $("auto-what").value === "reminder";
   $("auto-at-field").hidden = kind !== "once";
   $("auto-time-field").hidden = $("auto-days-field").hidden = kind !== "daily";
-  $("auto-every-field").hidden = kind !== "interval";
+  $("auto-every-field").hidden = $("auto-between-field").hidden = kind !== "interval";
   $("auto-watch-field").hidden = kind !== "folder" && kind !== "app";
   $("auto-watch-label").textContent = kind === "app" ? "App" : "Folder";
   $("auto-watch").placeholder = kind === "app" ? "Spotify" : "Downloads";
@@ -1033,6 +1060,7 @@ async function openAutomationForm(a = null, idea = false) {
     if (![...$(id).options].some((o) => o.value === value)) $(id).append(el("option", { value }, id === "auto-every" ? `${value} minutes` : s.schedule || value));
     $(id).value = value;
   }
+  [$("auto-from").value, $("auto-to").value] = (s.between || "-").split("-");
   $("auto-watch").value = s.watch || "";
   $("auto-name").value = s.name || "";
   $("auto-task").value = s.task || "";
@@ -1094,6 +1122,7 @@ $("automation-form").addEventListener("submit", async (event) => {
     await api("/api/automations" + (editing ? `/${editing}` : ""), { method: editing ? "PUT" : "POST", body: JSON.stringify({
       name: $("auto-name").value, task: $("auto-task").value, reminder: $("auto-what").value === "reminder",
       kind: happens ? "event" : kind, event: happens ? kind : "", watch: kind === "folder" || kind === "app" ? $("auto-watch").value || (kind === "folder" ? "Downloads" : "") : "",
+      between: kind === "interval" && $("auto-from").value && $("auto-to").value ? `${$("auto-from").value}-${$("auto-to").value}` : "",
       at: kind === "once" ? $("auto-at").value : "",
       every_minutes: Number($("auto-every").value), daily_time: $("auto-time").value || "09:00",
       weekdays: $("auto-days").value ? $("auto-days").value.split(",").map(Number) : [],

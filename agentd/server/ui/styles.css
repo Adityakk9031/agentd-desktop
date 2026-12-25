@@ -147,7 +147,8 @@ button:disabled { opacity: .5; cursor: default; }
 .card { border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; background: var(--panel); box-shadow: var(--shadow); }
 .card .title { font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .card p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.card .result { border-left: 2px solid var(--border); padding-left: 10px; margin-top: 10px; color: var(--muted); font-size: 13.5px; max-height: 150px; overflow-y: auto; white-space: pre-wrap; }
+.card .result { border-left: 2px solid var(--border); padding-left: 10px; margin-top: 10px; color: var(--muted); font-size: 13.5px; max-height: 190px; overflow-y: auto; }
+.card .result p, .card .result ul, .past p, .past ul { margin: 6px 0; }
 .actions { display: flex; gap: 8px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
 .actions.end { justify-content: flex-end; margin-top: 16px; }
 .form { margin-bottom: 14px; }
@@ -312,4 +313,7 @@ dialog label.check input { width: auto; }
 .idea span { color: var(--muted); font-size: 13px; }
 label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 label.check input { flex: none; }
-.past { border-top: 1px solid var(--border); padding: 7px 0; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.between { display: flex; gap: 6px; }
+.between input { flex: 1; }
+label.limit { display: flex; align-items: center; gap: 10px; margin: 10px 0 30px; }
+.past { border-top: 1px solid var(--border); padding: 7px 0; font-size: 13.5px; overflow-wrap: anywhere; }

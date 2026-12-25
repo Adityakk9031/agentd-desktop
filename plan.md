@@ -1188,3 +1188,20 @@ shopping, trains, translation, a form and others), three across both. Fixed on t
 - **Keys like `68*2.54`** can be pressed in one go; before, every digit was a click.
 - **Closing one of several tabs** (Notepad, Edge) asked the whole window to close. A name that is
   only a tab's now closes that tab, and closing a window says how many tabs go with it.
+
+## 30. What people want, and automations that tell you (2026-12-25)
+
+From about 2,070 comments and the leading projects' own requests: docs/what-people-want.md.
+
+- **Automations** (services/automations.py, events.py): once, daily, every N minutes (within
+  chosen hours), a new file in a folder, an app opening, agentd starting. They tell you always,
+  only when something is new, or once and then stop. Failed read-only checks are tried again twice.
+  History, editing, ten ready-made ones.
+- **Telling you**: Windows notifications (desktop/main.js) and linked chat accounts. Before,
+  a finished automation told nobody.
+- **Reminders without the AI** (services/reminders.py): "remind me tomorrow at 9 to…", timers, Hinglish.
+- **Bots set up in the app** (channels/bots.py): the token is checked, started at once and kept in the
+  keychain. A bot whose token stops working no longer asks Telegram without a pause.
+- **Costs** (models/usage.py): tokens under each answer; automations stop at a daily limit.
+
+Open: starting on a new email or calendar entry, a quick chat beside a long task, a backup of agentd's data.
