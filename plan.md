@@ -1175,3 +1175,14 @@ Kesariya.
 - **Hindi sentences** need the 250 MB model: 16 of 16 understandable, 5 to 8 s each on a
   two-core laptop. The small one cannot do them.
 - Not measured: a real person, and a real microphone in a real room.
+
+## 29. More real tasks (2026-12-25)
+
+22 tasks with the installed app on the user's own screen: Paint, Clock, Spotify, Calculator,
+Settings, Notepad, news, flights, shopping, trains, translation, a form, and four across
+browser and apps. Fixed on the way:
+
+- **Opening a file no app opens** (Excel files without Excel) froze all of agentd: Windows asks
+  "Pick an app" and the call waits. agentd now looks first, never waits there, and offers a PDF
+  or a free program.
+- **Keys like `68*2.54`** can be pressed in one go; before, every digit was a click.

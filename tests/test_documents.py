@@ -231,3 +231,42 @@ async def test_pictures_and_scans_are_seen_without_opening_a_window(home, tools)
     assert "not a picture" in await tools["look_at_file"].ainvoke({"path": "fake.png"})
     (home / ".env").write_text("KEY=1", encoding="utf-8")
     assert "BLOCKED" in await tools["look_at_file"].ainvoke({"path": ".env"})
+
+
+@pytest.mark.asyncio
+async def test_a_file_no_app_opens_is_not_opened(home, tools, monkeypatch):
+    """Windows would ask "Pick an app", and everything stood still until somebody answered."""
+    import os
+    import time
+
+    from agentd.computer import apps
+
+    opened = []
+    monkeypatch.setattr(os, "startfile", opened.append, raising=False)
+    (home / "marks.xlsx").write_bytes(b"x")
+    monkeypatch.setattr(apps, "opens_with", lambda ending: None)
+    said = await tools["open_on_computer"].ainvoke({"target": "marks.xlsx"})
+    assert "No app on this computer opens .xlsx" in said and not opened
+    monkeypatch.setattr(apps, "opens_with", lambda ending: "Excel")
+    if os.name == "nt":
+        assert "Opened" in await tools["open_on_computer"].ainvoke({"target": "marks.xlsx"}) and len(opened) == 1
+
+        import asyncio
+
+        monkeypatch.setattr(os, "startfile", lambda target: time.sleep(1.5))
+        begun, beats = time.monotonic(), 0
+        work = asyncio.ensure_future(tools["open_on_computer"].ainvoke({"target": "marks.xlsx"}))
+        while not work.done():
+            await asyncio.sleep(0.05)
+            beats += 1
+        assert beats > 10 and time.monotonic() - begun > 1  # the rest of agentd went on meanwhile
+
+
+def test_which_files_have_an_app():
+    import sys
+
+    from agentd.computer import apps
+
+    if sys.platform != "win32":
+        pytest.skip("Windows only")
+    assert apps.opens_with(".txt") and apps.opens_with(".html") and apps.opens_with(".agentd-nothing") is None

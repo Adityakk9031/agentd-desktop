@@ -538,7 +538,7 @@ def _type(ref: str, text: str, press_enter: bool) -> str:
     return "Typed" + (" and pressed Enter." if press_enter and not missing else ".") + missing
 
 
-_KEY = re.compile(r"^(\{(Ctrl|Alt|Shift|Win|Enter|Esc|Tab|Back|Delete|Del|Home|End|PageUp|PageDown|Up|Down|Left|Right|F\d{1,2}|Space)\}|[A-Za-z0-9])+$")
+_KEY = re.compile(r"^(\{(Ctrl|Alt|Shift|Win|Enter|Esc|Tab|Back|Delete|Del|Home|End|PageUp|PageDown|Up|Down|Left|Right|F\d{1,2}|Space)\}|[A-Za-z0-9.,*/=%+-])+$")  # with what a calculator takes
 
 
 def _keys(keys: str) -> str:

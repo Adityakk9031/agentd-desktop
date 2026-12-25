@@ -468,10 +468,20 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         opened = target if is_url else str(resolve_path(target))
         if not is_url and not Path(opened).exists():
             return f"ERROR: '{opened}' does not exist."
+        if not is_url and Path(opened).is_file():
+            from agentd.computer.apps import opens_with
+
+            ending = Path(opened).suffix.lower()
+            if await asyncio.to_thread(opens_with, ending) is None:
+                return (f"No app on this computer opens {ending or 'such'} files, so it was not opened. The file is there: {opened}. Tell the user, and offer what "
+                        "fits: show its contents here, make a PDF of it (write_file with .pdf), or a program that opens it, such as the free LibreOffice.")
         if not await gate.request("open", f"Open {opened}", ""):
             return "The user declined this action."
         if sys.platform == "win32":
-            os.startfile(opened)  # noqa: S606 - opening with the default app is the point
+            try:  # Windows may put up a question of its own; agentd must not stand still until it is answered
+                await asyncio.wait_for(asyncio.to_thread(os.startfile, opened), 20)
+            except asyncio.TimeoutError:
+                return f"Windows was asked to open {opened} and has not finished. It may be showing a question; look at the windows."
         else:
             subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", opened],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -40,6 +40,25 @@ def _read_start_menu() -> Dict[str, str]:
     return {a["Name"].strip(): a["AppID"] for a in (data if isinstance(data, list) else [data]) if a.get("Name") and a.get("AppID")}
 
 
+def opens_with(ending: str) -> Optional[str]:
+    """The app that opens files with this ending (".pdf"), or None: then Windows would ask "Pick an app" and wait."""
+    if sys.platform != "win32" or not ending:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    def ask(what: int) -> str:
+        size, text = wintypes.DWORD(1024), ctypes.create_unicode_buffer(1024)
+        ignore_unknown = 0x40
+        done = ctypes.windll.shlwapi.AssocQueryStringW(ignore_unknown, what, ending, None, text, ctypes.byref(size))
+        return text.value if done == 0 else ""
+
+    program, name = ask(2), ask(4)
+    if program.lower().endswith("openwith.exe") or not (program or name):
+        return None
+    return name or program
+
+
 def known_now() -> Dict[str, str]:
     """What installed() found last, without waiting for it. Empty before the first time."""
     return dict(_apps or {})
