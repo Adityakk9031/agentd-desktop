@@ -309,3 +309,43 @@ async def test_difficult_text_arrives_whole_in_a_real_app(notepad):
         if got.startswith("two"):
             break
     assert re.sub(r"[\r\n]+", "\n", got).strip() == text
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_windows_lying_over_it_are_black_in_the_picture(notepad, tmp_path):
+    """An editor showing a file with keys was in front of the browser, and went along in the picture."""
+    import base64
+    import io
+    import subprocess
+    import sys
+    import time
+
+    from PIL import Image
+
+    _, name = notepad
+    w = desktop.worker()
+    t = tools(ActionGate(mode="auto"))
+    await t["desktop_switch"].ainvoke({"window_title": name})
+    left, top, right, bottom = await w.run(lambda: desktop._rect(desktop._current_window()))
+    script = tmp_path / "over.py"
+    script.write_text(f"""import tkinter as tk
+r = tk.Tk(); r.title("private notes"); r.configure(bg="#ff0000"); r.attributes("-topmost", True)
+r.geometry("300x200+{left + 60}+{top + 60}"); r.after(20000, r.destroy); r.mainloop()""", encoding="utf-8")
+
+    def red(data):
+        colours = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB").getdata()
+        return sum(1 for r, g, b in colours if r > 200 and g < 60 and b < 60)
+
+    over = subprocess.Popen([sys.executable, str(script)])
+    try:
+        for _ in range(40):
+            await asyncio.sleep(0.25)
+            if await w.run(lambda: desktop._covering(desktop._current_window())):
+                break
+        time.sleep(0.5)
+        assert red(await w.run(desktop._picture)) == 0 and w.covered
+        shot = await t["desktop_screenshot"].ainvoke({})
+        assert "covered by other windows" in str(shot)[:900]
+    finally:
+        over.kill()

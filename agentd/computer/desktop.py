@@ -87,6 +87,7 @@ class _Worker:
                                        initializer=self._init)
         self.refs: Dict[str, Any] = {}
         self.on_page: Dict[str, str] = {}  # refs that are part of a web page -> what they are
+        self.covered = False  # whether other windows were blacked out in the last picture
         self.typed = ""  # the last text typed, to show before it is sent
         self.window = None  # the window the agent is working in
         self.interrupted: Callable[[], None] = lambda: None  # raises when the user takes over or stops the task
@@ -811,6 +812,44 @@ def _password_boxes(window) -> List[Any]:
         return []
 
 
+def _covering(window) -> List[Any]:
+    """Where windows of other programs lie over this one. A picture of the screen would show them too: once an editor
+    with a file full of keys was in front of the browser agentd worked in."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
+    target, ours = window.NativeWindowHandle, window.ProcessId
+    left, top, right, bottom = _rect(window)
+    found: List[Any] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(handle, _):  # from the front to the back
+        if handle == target:
+            return False
+        if not user32.IsWindowVisible(handle) or user32.IsIconic(handle):
+            return True
+        cloaked = wintypes.DWORD()
+        dwm.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), 4)
+        if cloaked.value or user32.GetWindowLongW(handle, -20) & 0x20:  # on another desktop, or a see-through frame such as agentd's own
+            return True
+        process = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(process))
+        if process.value == ours and (user32.GetAncestor(handle, 3) == target or not user32.GetWindowTextLengthW(handle)):
+            return True  # its own menus and dialogs belong to it; a second window of the same browser does not
+        box = wintypes.RECT()
+        user32.GetWindowRect(handle, ctypes.byref(box))
+        x1, y1, x2, y2 = max(box.left, left), max(box.top, top), min(box.right, right), min(box.bottom, bottom)
+        if x2 - x1 > 1 and y2 - y1 > 1:
+            found.append((x1, y1, x2, y2))
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
 def _picture(region=None) -> str:
     """The active window (or a part of it) with a labelled 0-1000 position grid, as base64 PNG."""
     from PIL import Image, ImageDraw, ImageFont, ImageGrab
@@ -825,8 +864,11 @@ def _picture(region=None) -> str:
     if x2 - x1 < 10 or y2 - y1 < 10:
         raise ValueError("The area is too small: give at least 10 positions across and down.")
     box = (left + x1 * width // SCALE, top + y1 * height // SCALE, left + x2 * width // SCALE, top + y2 * height // SCALE)
+    covered = _covering(window)
     image = ImageGrab.grab(bbox=box, all_screens=True).convert("RGBA")
-    for b in _password_boxes(window):
+    covered += _covering(window)  # one may have come to the front in between
+    worker().covered = any(b[0] < box[2] and b[2] > box[0] and b[1] < box[3] and b[3] > box[1] for b in covered)
+    for b in _password_boxes(window) + covered:
         ImageDraw.Draw(image).rectangle((b[0] - box[0], b[1] - box[1], b[2] - box[0], b[3] - box[1]), fill=(0, 0, 0, 255))
     longest = max(image.size)
     factor = 1280 / longest if longest > 1280 else min(2.0, 900 / longest) if region else 1.0  # zoom enlarges small areas
@@ -1075,7 +1117,9 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         data = await w.run(_picture, region)
         title = await w.run(lambda: worker().window.Name if worker().window else "")
         return [{"type": "text", "text": f"{note}\nWindow: {title}. The grid labels are positions from 0 to 1000 across "
-                                         "(top edge) and down (left edge) this window."},
+                                         "(top edge) and down (left edge) this window."
+                                         + (" Black parts are covered by other windows of the user, which are private: use desktop_switch to bring this one to the front."
+                                            if w.covered else "")},
                 {"type": "image", "source_type": "base64", "mime_type": "image/png", "data": data}]
 
     async def framed(func, *args):
