@@ -90,7 +90,13 @@ with the time it happened (the audit log keeps every approval).
       "Hey agentd, open YouTube" ("agent dee") → the bar opens by itself, does it
       and answers aloud. Then say "close this tab".
 - [ ] Say "Hey agentd", wait for the sound, then ask for something that needs a
-      yes → it asks aloud. Answer "allow it" or "deny".
+      yes → it asks aloud. Answer "yes", "haan", "no" or "always". Before it sends or
+      deletes something, a plain "yes" is not enough: say "send it" or "allow it".
+- [ ] Say these one after another: "open Spotify", "pause the music", "next tab",
+      "scroll down", "close this tab", "gaana band karo", "please stop".
+- [ ] "What is the weather in Lucknow tomorrow", "play Kesariya on Spotify" → it does it,
+      even when a word on the bar is written slightly wrong.
+- [ ] With the model for Hindi: "स्पॉटिफाई खोलो", "आवाज़ बढ़ाओ", "कल लखनऊ का मौसम कैसा रहेगा".
 - [ ] Say "go to sleep", or stay quiet for 30 seconds → the bar goes away. Talk
       or play a video for a while → it should not wake by itself.
 - [ ] Ask for a few pages in tabs, then "close the browser" → only the agent's

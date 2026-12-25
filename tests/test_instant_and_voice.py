@@ -214,3 +214,56 @@ def test_it_says_what_really_happened(monkeypatch, action, windows_says, answer)
     monkeypatch.setattr(media.sys, "platform", "win32")
     monkeypatch.setattr(media, "_ask_windows", lambda wanted: windows_says)
     assert media.control(action) == answer
+
+
+@pytest.mark.parametrize("heard, meant", [
+    ("Open Spotty Pie.", "open spotify"), ("Hey agent D, open your tube.", "open youtube"), ("Open, Notepad.", "open notepad"), ("Open note bad", "open notepad"),
+    ("Open down those", "open downloads"), ("open what sap", "open whatsapp"), ("Next step.", "next tab"), ("Scrawl done", "scroll down"), ("Valium up!", "volume up"),
+    ("Close this chap.", "close this tab"), ("Many minds that window.", "minimise this window"),
+    # what must stay as it was said
+    ("open photoshop", None), ("open the door", None), ("Open my report", None), ("Next time", None), ("Thank you", None), ("close the door", None), ("New game", None),
+    ("Open Chrome and search for shoes", None), ("open Chrome and Edge", None), ("wait for me", None), ("play the game", None), ("open YouTube", None), ("open Notepad", None)])
+def test_misheard_names_and_commands_are_put_right(monkeypatch, heard, meant):
+    from agentd.computer import apps, instant
+
+    monkeypatch.setattr(apps, "known_now", lambda: {n: n for n in ("Notepad", "Google Chrome", "Photos", "Camera", "Paint", "Calculator", "Microsoft Store", "Spotify")})
+    monkeypatch.setattr(apps, "find", lambda name, known=None: ("Notepad", "x") if name.lower() == "notepad" else None)
+    got = instant.heard_as(heard)
+    assert got.lower() == meant if meant else got == heard
+
+
+def test_what_the_speech_model_makes_of_noise_is_nothing():
+    from agentd import hearing
+
+    for text in ("M M M M M M M M", "Sllllllllllllllllllll", "No! No! No! No! No! No!", "नहीं नहीं नहीं नहीं नहीं नहीं"):
+        assert hearing.rambling(text), text
+    for text in ("no no no", "open YouTube and open Spotify", "very very good"):
+        assert not hearing.rambling(text), text
+    for text in ("[BLANK_AUDIO]", "Thanks for watching!", "(music)", "you"):
+        assert hearing._SUBTITLES.match(text), text
+    for text in ("you are right", "Thank you", "subscribe me to nothing and open Edge"[-9:]):
+        assert not hearing._SUBTITLES.match(text), text
+
+
+def test_expected_words_hold_the_apps_of_this_computer():
+    from agentd import hearing
+
+    names = hearing.names_worth_expecting(["Unigram", "Uninstall Node.js", "Python 3.13 (64-bit)", "Notepad", "Windows PowerShell", "Paint", "Git Bash"])
+    assert "Unigram" in names and "Paint" in names and not any("Python" in n or "Uninstall" in n or "Bash" in n for n in names)
+    hint = hearing.expected(names)
+    assert "Unigram" in hint and hint.count("Notepad") == 1
+
+
+@pytest.mark.parametrize("said, does", [
+    ("यूट्यूब खोलो।", ("site", None)), ("स्पॉटिफाई खोलो", ("app", "spotify")), ("यह ट्यूब खोलो", ("site", None)), ("गाना बंद करो।", ("playing", "pause")), ("गाना चलाओ", ("playing", "play")),
+    ("आवाज बढ़ाओ", ("media", "volume up")), ("आवाज़ कम करो", ("media", "volume down")), ("Gaana band karo.", ("playing", "pause")),
+    ("कल लखनऊ का मौसम कैसा रहेगा?", None), ("दरवाज़ा खोलो", None)])
+def test_short_hindi_commands_act_at_once(monkeypatch, said, does):
+    from agentd.computer import apps, instant
+
+    monkeypatch.setattr(apps, "known_now", lambda: {n: n for n in ("Notepad", "Google Chrome", "Spotify", "Calculator")})
+    found = instant.match(instant.heard_as(said))
+    if does is None:
+        assert found is None or found.kind == "app" and found.value == "दरवाज़ा"  # not an app: the agent gets it
+    else:
+        assert found and found.kind == does[0] and (does[1] is None or found.value.lower() == does[1])

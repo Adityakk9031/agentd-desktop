@@ -1149,3 +1149,29 @@ Both need a set-up step that only the user can do; the cursor needs none.
   A click by position names what agentd believes is there, so the question can be answered.
 - **Pause and play** use what Windows knows about players, not the keyboard's toggle key: it
   pauses exactly what is playing, and says so.
+
+## 28. Voice commands that work with an accent (2026-12-25)
+
+Measured with 36 everyday commands in four voices (two American, two Indian ones that
+speak English as in India) and room noise, from sound to action.
+
+| First 30 or so commands | Before | After |
+| --- | --- | --- |
+| Indian voice 1 | 18 of 30 | 27 of 31 |
+| Indian voice 2 | 12 of 30 | 24 of 30 |
+| American voices | 53 of 59 | 59 of 61 |
+
+What is still missed is mostly single words ("mute", "play"). A longer request with a
+wrong word in it goes to the AI, which usually understands: "K-Series on Spotify" played
+Kesariya.
+
+- **Expected words** (`agentd/hearing.py`): Whisper is told the sites, commands and the
+  names of the apps on this computer, chooses only between English and Hindi, and is
+  stopped when it rambles. Noise gives nothing, never a command.
+- **By sound** (`agentd/computer/sounds.py`): "Spotty Pie" is Spotify, "next step" is next
+  tab, "यूट्यूब" is YouTube. Only clear winners, and never for a real name like Photoshop.
+- **Natural answers**: yes, ok, haan, no, nahi, always, please stop, bas karo. Sending and
+  deleting need "send it" or "allow it", as a yes may come from someone else in the room.
+- **Hindi sentences** need the 250 MB model: 16 of 16 understandable, 5 to 8 s each on a
+  two-core laptop. The small one cannot do them.
+- Not measured: a real person, and a real microphone in a real room.

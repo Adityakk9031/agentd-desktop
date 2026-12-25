@@ -97,7 +97,7 @@ def web_guide(somebody_is_there: bool) -> str:
 
 SPOKEN = """
 
-This request was spoken, and your answer will be read aloud. Speech is sometimes heard slightly wrong: take the reading that makes sense, and ask one short question if two readings would lead to different actions. Finish with one or two short plain sentences: no lists, no tables, no links, no file paths unless asked."""
+This request was spoken, and your answer will be read aloud. Speech is sometimes heard slightly wrong, names of apps, songs and people most of all ("your tube" is YouTube, "Kesaria" is Kesariya), and Hindi may come in Latin letters: take the reading that makes sense, and ask one short question if two readings would lead to different actions. Finish with one or two short plain sentences: no lists, no tables, no links, no file paths unless asked."""
 
 
 def _start_with_front_window() -> None:

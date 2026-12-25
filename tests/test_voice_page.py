@@ -157,3 +157,27 @@ def test_the_chat_microphone_never_fails_silently():
     assert lost["hint"] == "No connection" and not lost["on"]
     assert "Listening" in _button("await click(); await new Promise((r) => setTimeout(r, 200))")["hint"]
     assert _button("ready = false; await click(); await soon()")["calls"] == [False, "setup"]
+
+
+def test_natural_answers_are_understood():
+    said = {
+        "stop": ["Stop.", "please stop", "Stop it now!", "okay stop", "Top.", "bas karo", "ruk jao", "band karo", "Wait, wait"[:4], "that's enough", "रुको", "बस।", "cancel that please"],
+        "yes": ["Yes.", "yeah", "Okay.", "ok go ahead", "yes please", "Sure!", "go ahead", "haan", "Haan kar do", "theek hai", "हाँ, कर दो।", "allow it"],
+        "no": ["No.", "no, don't do that", "nope", "No thanks.", "nahi", "mat karo", "नहीं, मत करो।", "deny", "Don't."],
+        "always": ["always", "yes to all", "Allow for this task."],
+        "none": ["Yesterday I was sick", "no more than five shoes", "stop the timer at five", "okay open YouTube", "yes or no", "note this down", "allow me to explain"],
+    }
+    words = [w for group in said.values() for w in group]
+    heard = node(f"{json.dumps(words)}.map((t) => Voice.isStop(t) ? 'stop' : Voice.isAlways(t) ? 'always' : Voice.isDeny(t) ? 'no' : Voice.isAllow(t) ? 'yes' : 'none')")
+    assert dict(zip(words, heard)) == {w: kind for kind, group in said.items() for w in group}
+
+
+def test_a_stray_yes_does_not_send_a_message():
+    clear = ["Send it.", "yes, send it", "allow it", "bhej do", "Yes, delete it", "हाँ, भेज दो"]
+    stray = ["Yes.", "okay", "haan", "go ahead", "do it", "sure"]
+    assert node(f"{json.dumps(clear + stray)}.map((t) => Voice.isAllow(t, true))") == [True] * len(clear) + [False] * len(stray)
+
+
+def test_words_into_the_room_are_not_tasks():
+    assert node("['Hmm.', 'thank you', 'okay', 'achha', 'Hello?'].map(Voice.isFiller)") == [True] * 5
+    assert node("['open YouTube', 'thank you, now close it'].map(Voice.isFiller)") == [False] * 2

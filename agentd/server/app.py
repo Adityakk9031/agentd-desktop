@@ -679,8 +679,9 @@ async def voice_warm():
 
 
 @app.post("/api/voice/transcribe")
-async def voice_transcribe(request: Request, language: str = ""):
-    """Text for 16 kHz mono 16-bit sound sent as the request body. The sound is not kept."""
+async def voice_transcribe(request: Request, language: str = "", commands: bool = False):
+    """Text for 16 kHz mono 16-bit sound sent as the request body. The sound is not kept.
+    commands: from the voice bar, where a misheard name or plain command is put right."""
     from agentd.voice import MAX_SECONDS, RATE, VoiceError, voice
 
     sound = bytearray()
@@ -690,8 +691,10 @@ async def voice_transcribe(request: Request, language: str = ""):
             raise HTTPException(status_code=413, detail="That was too long. Speak for up to a minute at a time.")
     try:
         heard = await asyncio.to_thread(voice.transcribe, bytes(sound), language)
-        from agentd.computer.instant import is_complete
+        from agentd.computer.instant import heard_as, is_complete
 
+        if commands:
+            heard = {**heard, "text": heard_as(heard["text"])}
         return {**heard, "instant": is_complete(heard["text"])}
     except VoiceError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

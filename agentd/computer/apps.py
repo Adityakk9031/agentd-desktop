@@ -40,6 +40,11 @@ def _read_start_menu() -> Dict[str, str]:
     return {a["Name"].strip(): a["AppID"] for a in (data if isinstance(data, list) else [data]) if a.get("Name") and a.get("AppID")}
 
 
+def known_now() -> Dict[str, str]:
+    """What installed() found last, without waiting for it. Empty before the first time."""
+    return dict(_apps or {})
+
+
 def installed() -> Dict[str, str]:
     """Start menu name -> app id. Empty when it cannot be read."""
     global _apps, _loaded

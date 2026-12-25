@@ -13,6 +13,7 @@ and run with onnx-asr (MIT) and ONNX Runtime (MIT).
 """
 
 import hashlib
+import logging
 import os
 import threading
 import time
@@ -20,6 +21,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import httpx
+
+from agentd import hearing
+
+logger = logging.getLogger(__name__)
 
 RATE = 16_000
 MIN_SECONDS, MAX_SECONDS = 0.25, 60
@@ -88,6 +93,7 @@ class Voice:
         self._start_lock = threading.Lock()
         self._engine = None
         self._engine_name = ""
+        self._listener = None                # (engine, hearing.Listener): hears with expected words
         self._download: Optional[threading.Thread] = None
         self.progress = 0.0
         self.error = ""
@@ -174,6 +180,19 @@ class Voice:
             self._engine_name = name
         return self._engine
 
+    def _hear(self, engine, piece, language: str) -> str:
+        if language in ("", "en", "hi"):  # the languages agentd's commands are in: with expected words
+            try:
+                if self._listener is None or self._listener[0] is not engine:
+                    self._listener = (engine, hearing.Listener(engine, self._engine_name == "small"))
+                from agentd.computer import apps
+
+                return self._listener[1].hear(piece, RATE, language, hearing.names_worth_expecting(list(apps.known_now())))
+            except (AttributeError, ImportError, KeyError) as exc:  # another version of the speech library: without them
+                logger.warning(f"Listening without expected words: {type(exc).__name__}")
+        text = str(engine.recognize(piece, sample_rate=RATE, language=language or None)).strip()
+        return "" if hearing.rambling(text) else text
+
     def warm(self) -> None:
         """Get the model ready ahead of the first words. Harmless when it is not there."""
         import numpy as np
@@ -201,7 +220,7 @@ class Voice:
         pieces = [sound[i:i + 30 * RATE] for i in range(0, len(sound), 30 * RATE)]
         with self._lock:
             engine = self._load()
-            text = " ".join(str(engine.recognize(piece, sample_rate=RATE, language=language if language in LANGUAGES and language else None)).strip()
+            text = " ".join(self._hear(engine, piece, language if language in LANGUAGES else "")
                             for piece in pieces if len(piece) >= MIN_SECONDS * RATE)
             self._used = time.monotonic()
         return {"text": text.strip(), "seconds": round(time.perf_counter() - started, 2)}

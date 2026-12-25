@@ -54,13 +54,14 @@ function ask(event) {
     el("button", { class: "btn small", type: "button", onclick: () => answer("once") }, event.kind === "handoff" ? "I've done it, continue" : "Allow once"),
     event.once_only ? null : el("button", { class: "btn small secondary", type: "button", onclick: () => answer("always") }, "Allow for this task"),
     el("button", { class: "btn small secondary danger", type: "button", onclick: () => answer("deny") }, "Deny"));
-  question = { id: event.id, answer, onceOnly: event.once_only };
+  const sends = event.kind === "send";
+  question = { id: event.id, answer, onceOnly: event.once_only, sends };
   if (handsFree) Voice.speak(event.kind === "handoff" ? event.title
-    : `May I: ${event.title}? ${event.once_only ? "This one needs a click." : "Say allow it, or deny."}`, true);
+    : `May I: ${event.title}? ${event.once_only ? "This one needs a click." : sends ? "Say send it, or no." : "Yes or no?"}`, true);
   $("bar-ask").replaceChildren(el("div", { class: "ask" },
     el("div", { class: "q" }, (event.kind === "handoff" ? "" : "May I: ") + event.title),
     event.detail ? el("pre", {}, event.detail) : null, buttons,
-    el("p", { class: "muted" }, event.once_only ? "This one needs a click." : Voice.on ? "Or say “allow it” or “deny”." : "")));
+    el("p", { class: "muted" }, event.once_only ? "This one needs a click." : Voice.on ? (sends ? "Or say “send it” or “no”." : "Or say “yes”, “no”, or “always” for this task.") : "")));
 }
 
 function progress(events) {  // the bar comes back by itself when there is a question
@@ -141,10 +142,13 @@ function heard(said) {
   if (Voice.isBye(text) && !question) { Voice.hush(); return shell.hide(); }  // a running task goes on
   if (Voice.isStop(text)) { Voice.hush(); next = ""; if (running) running.controller.abort(); return; }
   if (question) {
-    if (Voice.isDeny(text)) question.answer("deny");
-    if (Voice.isAllow(text)) { if (!question.onceOnly) question.answer("once"); return; }  // paying and hand-overs need a click
-    if (Voice.isDeny(text)) return;
+    if (Voice.isDeny(text)) return question.answer("deny");
+    if (question.onceOnly && (Voice.isAllow(text) || Voice.isAlways(text))) return Voice.speak("This one needs a click.", true);  // paying and hand-overs
+    if (Voice.isAlways(text) && !question.sends) return question.answer("always");
+    if (Voice.isAllow(text, question.sends)) return question.answer("once");
+    if (Voice.isAllow(text)) return Voice.speak("Say send it, to be sure.", true);  // a yes from somebody in the room is not enough
   }
+  if (!running && Voice.isFiller(text) && !history().length) return;
   if (running && text.trim().split(/\s+/).length < 2) return;  // a stray word is not a new instruction
   send(text, true);
 }
@@ -187,12 +191,13 @@ function offerVoice(status) {
   $("bar-answer").replaceChildren(el("p", {}, "To talk to agentd, download the speech model once. Speech is turned into text on this computer and never sent anywhere."), button);
 }
 
+Voice.expectCommands();
 $("bar-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const task = $("bar-input").value.trim();
   $("bar-input").value = "";
   if (question && Voice.isDeny(task)) return question.answer("deny");
-  if (question && Voice.isAllow(task) && !question.onceOnly) return question.answer("once");
+  if (question && Voice.isAllow(task, question.sends) && !question.onceOnly) return question.answer("once");
   send(task);
 });
 $("bar-mic").addEventListener("click", () => (Voice.on ? micOff() : micOn()));

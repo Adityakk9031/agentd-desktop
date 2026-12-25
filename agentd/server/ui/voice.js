@@ -17,6 +17,7 @@ const Voice = (() => {
   const ECHO_TAIL_MS = 700;    // its last words are still in the room for this long
 
   let mic = null;              // { stream, context, node }
+  let commands = false;        // the voice bar: a misheard name ("Spotty Pie") is put right
   let turn = 0;                // goes up with every stop, so a microphone that was still starting is let go
   let spoken = { text: "", ended: 0 };  // what agentd is saying, or said last
   const talking = () => window.speechSynthesis.speaking || Date.now() - spoken.ended < ECHO_TAIL_MS;
@@ -27,7 +28,7 @@ const Voice = (() => {
     const headers = { "Content-Type": "application/octet-stream" };
     if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
     const language = encodeURIComponent(store.get("agentd.voice.language", ""));
-    const response = await fetch(`/api/voice/transcribe?language=${language}`, { method: "POST", headers, body: pcm.buffer });
+    const response = await fetch(`/api/voice/transcribe?language=${language}${commands ? "&commands=1" : ""}`, { method: "POST", headers, body: pcm.buffer });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Could not turn that into text.");
     return data;                // { text, instant }: instant = a complete command that needs no AI
@@ -119,7 +120,7 @@ const Voice = (() => {
     return feed;
   }
 
-  const STOP_WORDS = ["stop", "cancel", "wait", "ruko", "bas"];
+  const STOP_WORDS = ["stop", "cancel", "wait", "ruko", "bas", "रुको", "बस"];
   const wordsOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean);
 
   // What the user said, without agentd's own words picked up from the speakers.
@@ -250,11 +251,19 @@ const Voice = (() => {
     } catch { /* only a hint */ }
   }
 
-  const clean = (text) => text.toLowerCase().replace(/[.!,।]/g, "").trim();
-  const isStop = (text) => /^(stop|stop it|stop that|cancel|cancel that|wait stop|ruko|ruk jao|bas)$/.test(clean(text));
-  const isAllow = (text) => /^(allow|allow it|yes allow|allow once)$/.test(clean(text));
+  const clean = (text) => text.toLowerCase().replace(/[.!?,।’']/g, "").replace(/\s+/g, " ").trim()
+    .replace(/^(?:please|ok|okay|hey|no|oh|arre|arey) (?=(?:stop|cancel|wait|ruk|bas|band)\b)/, "").replace(/ (?:please|now|yaar|bhai|na|everything|agentd?)$/, "");
+  const isStop = (text) => /^(stop|s?top|stop (it|that|this|now|the task|working|karo|stop)|cancel|cancel (it|that|this|the task)|wait|wait stop|hold on|enough|(thats )?enough|ruko|ruko ruko|ruk ja(o|iye)?|rukiye|bas|bas karo|bas bas|band karo|रुको|रुक जाओ|रुकिए|बस|बस करो|बंद करो|स्टॉप)$/.test(clean(text));
+  // Going on needs a natural yes. What other people get to see, or what is gone for good, needs words that say so:
+  // a yes from someone else in the room must not send a message.
+  const isAllow = (text, sends = false) => (sends
+    ? /^((yes |yeah |ok |okay |haan )?(allow|allow it|allow once|send|send it|post it|publish it|submit it|delete it|remove it|confirm|confirm it|approve|approve it)|bhej do|(haan )?bhej do|भेज दो|हाँ भेज दो|हां भेज दो)$/
+    : /^(yes|yes yes|yeah|yep|yup|sure|ok|okay|alright|fine|correct|right|allow|allow it|allow once|approve|approve it|go ahead|go on|do it|continue|proceed|please do|(yes|yeah|ok|okay|sure) (please|allow|allow it|go ahead|do it|continue|you can|sure|karo|kar do)|yes|haa?n?|haa?n? (ji|karo|kar do|theek hai)|ji|ji haan|theek hai|thik hai|kar do|karo|हाँ|हां|हाँ जी|हां जी|जी|जी हाँ|हाँ करो|हां करो|हाँ कर दो|हां कर दो|कर दो|करो|ठीक है)$/).test(clean(text));
+  const isAlways = (text) => /^(always|always allow|always allow it|allow always|allow all|allow everything|allow (it )?for this task|yes to all|yes always|(yes )?allow for the task|sab allow karo|hamesha)$/.test(clean(text));
   const isBye = (text) => /^(go to sleep|stop listening|that's all|thats all|that is all|bye|goodbye|bye bye|so jao|bas itna hi|thank you that's all)$/.test(clean(text));
-  const isDeny = (text) => /^(deny|don't allow|do not allow|don't do it|deny it)$/.test(clean(text));
+  const isDeny = (text) => /^(no|no no|nope|nah|no thanks|no thank you|not now|never|deny|deny it|dont|do not|(no )?(dont|do not) (allow|allow it|do it|do that|do this|send|send it)|no (deny|cancel|leave it)|leave it|nahin?|nahin? (karo|mat karo|rehne do)|mat karo|mat bhejo|rehne do|नहीं|नहीं मत करो|नहीं करो|मत करो|रहने दो|ना)$/.test(clean(text));
+  // Said into the room while nothing waits for an answer: not a task
+  const isFiller = (text) => isAllow(text) || isDeny(text) || /^(h+m+|u+h+|u+m+|ah|oh|acha|accha|achha|thanks|thank you|shukriya|dhanyavaad|hello|hi|hey|अच्छा|धन्यवाद)$/.test(clean(text));
 
   // Downloads the speech model, reporting progress. Resolves when ready.
   async function prepare(model, onProgress) {
@@ -269,6 +278,6 @@ const Voice = (() => {
     }
   }
 
-  return { listen, finish, stop, speak, hush, chime, prepare, transcribe, fromWav, afterWake, afterName, isStop, isAllow, isDeny, isBye, sentenceFinder, withoutEcho,
-    get on() { return Boolean(mic); }, get talking() { return talking(); } };
+  return { listen, finish, stop, speak, hush, chime, prepare, transcribe, fromWav, afterWake, afterName, isStop, isAllow, isAlways, isDeny, isBye, isFiller, sentenceFinder, withoutEcho,
+    expectCommands() { commands = true; }, get on() { return Boolean(mic); }, get talking() { return talking(); } };
 })();

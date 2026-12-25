@@ -19,10 +19,10 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus, urlparse
 
-from agentd.computer import apps, desktop
+from agentd.computer import apps, desktop, sounds
 from agentd.computer.safety import Blocked
 
 
@@ -70,13 +70,13 @@ KEYS = {
     r"(?:press )?escape": "{Esc}",
 }
 MEDIA = {
-    r"(?:turn (?:the )?)?volume up|louder|(?:turn it|sound) up|awaaz badhao": ("volume up", 0xAF, 4),
-    r"(?:turn (?:the )?)?volume down|quieter|(?:turn it|sound) down|awaaz kam karo": ("volume down", 0xAE, 4),
-    r"(?:un)?mute(?: the (?:sound|volume))?": ("mute", 0xAD, 1),
+    r"(?:turn (?:the )?)?volume up|louder|(?:turn it|sound) up|a+wa+[zj] (?:badha|barha)o|आवा[जज़]़? (?:बढ़ाओ|बढ़ाओ|बढाओ|तेज़? करो)": ("volume up", 0xAF, 4),
+    r"(?:turn (?:the )?)?volume down|quieter|(?:turn it|sound) down|a+wa+[zj] kam karo|आवा[जज़]़? (?:कम|धीमी) करो": ("volume down", 0xAE, 4),
+    r"(?:un)?mute?(?: the (?:sound|volume))?": ("mute", 0xAD, 1),
     r"next (?:song|track)": ("next track", 0xB0, 1), r"previous (?:song|track)": ("previous track", 0xB1, 1),
 }
 WINDOW = {
-    r"minimi[sz]e(?: (?:this|the|it)(?: window)?)?": "minimise", r"maximi[sz]e(?: (?:this|the|it)(?: window)?)?": "maximise",
+    r"minimi[sz]e(?: (?:this|that|the|it)(?: window)?)?": "minimise", r"maximi[sz]e(?: (?:this|that|the|it)(?: window)?)?": "maximise",
     r"(?:move|put|snap)(?: (?:this|it|the window))? (?:to the )?left": "left",
     r"(?:move|put|snap)(?: (?:this|it|the window))? (?:to the )?right": "right",
     r"show (?:me )?(?:the )?desktop": "show desktop",
@@ -90,6 +90,49 @@ _DOMAIN = re.compile(r"^(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|in|io|dev|
 
 def enabled() -> bool:
     return os.getenv("AGENTD_INSTANT", "1") not in ("0", "false", "no")
+
+
+# How the plain commands are said, to find the one a misheard sentence was meant to be. Closing needs a closer match.
+_PHRASES = ("new tab", "next tab", "previous tab", "scroll down", "scroll up", "volume up", "volume down", "mute", "pause the music", "play the music",
+            "next song", "previous song", "take a screenshot", "minimise this window", "maximise this window", "go back", "gaana band karo")
+_CLOSING = ("close this tab", "close this window")
+# Real names that sound like something else here. When they are not installed, the agent says so instead of opening that.
+_OTHER_APPS = {"photoshop", "excel", "word", "powerpoint", "zoom", "steam", "firefox", "teams", "blender", "obs", "vlc", "access", "premiere", "illustrator"}
+
+
+_WAKE = re.compile(r"^\W*(?:hey|hi|hello|ok|okay|hay)\W+agent[\s-]*(?:d|dee|di|de|t|tea|the)?\b[\s,.!?:-]*", re.I)
+
+
+def _names() -> List[str]:
+    short = [re.sub(r"^(google|microsoft|windows) ", "", name, flags=re.I) for name in apps.known_now()]
+    return [*short, *WEB_APPS, *SITES, *FOLDERS]
+
+
+def heard_as(text: str) -> str:
+    """A spoken sentence with a misheard name or plain command put right: "Open Spotty Pie." -> "open Spotify".
+    Anything else comes back unchanged; longer requests are for the agent, which knows that words can be misheard."""
+    said = _WAKE.sub("", (text or "").strip())
+    plain = re.sub(r"\s+", " ", _POLITE.sub("", said)).rstrip(".!?। ").strip()
+    one = re.sub(r"^(open|close|play|pause|search|scroll|volume|new|next|previous|go), ", r"\1 ", plain, flags=re.I)  # "Open, Notepad."
+    text, plain = (one if one != plain else text), one
+    if not plain or re.search(r"[,;:?\n]", plain) or (len(plain.split()) > 4 and _MORE.search(plain.casefold())):
+        return text
+    hindi = re.fullmatch(r"(.+?) (?:को )?(?:खोलो|खोल दो|खोलिए|ओपन करो|चालू करो)", plain)
+    if hindi and len(hindi[1].split()) <= 3:
+        found = sounds.meant(hindi[1], _names(), 0.6)
+        return f"open {found}" if found else text
+    opened = re.fullmatch(r"(open|launch|start)(?: up)?(?: the| my)? (.+)", plain, re.I)
+    if opened and len(opened[2].split()) <= 3 and not re.match(r"(a|an|new|this|that|it)\b", opened[2], re.I):
+        name = opened[2].strip()
+        if name.casefold() in SITES or name.casefold() in FOLDERS or name.casefold() in WEB_APPS or apps.find(name, apps.known_now() or None):
+            return text
+        found = None if name.casefold() in _OTHER_APPS else sounds.meant(name, _names())
+        return f"open {found}" if found else text
+    if len(plain.split()) > 4:
+        return text
+    if re.match(r"close (this|the|that)\b", plain, re.I):
+        return sounds.meant(plain, _CLOSING, 0.86, 0.08) or text
+    return text if match(plain) else sounds.meant(plain, _PHRASES, 0.76, 0.05) or text
 
 
 def match(text: str, in_front: bool = True) -> Optional[Instant]:
@@ -190,8 +233,8 @@ def _scroll(low: str) -> Optional[Instant]:
 
 
 _WHAT = r"(?: (?:the )?(?:music|song|video|it)(?: (?:in|on) (?:spotify|youtube))?)?"
-PAUSE = re.compile(r"pause" + _WHAT + r"|stop the (?:music|song|video)|(?:gaana|music) (?:band|roko)(?: karo)?")
-PLAY = re.compile(r"(?:play|resume|continue)" + _WHAT)
+PAUSE = re.compile(r"pause" + _WHAT + r"|stop the (?:music|song|video)|(?:gaana|gana|music) (?:band|roko)(?: karo| kar do)?|(?:गाना|म्यूज़िक|म्यूजिक) (?:बंद|रोको)(?: करो| कर दो)?")
+PLAY = re.compile(r"(?:play|resume|continue)" + _WHAT + r"|(?:gaana|gana) (?:chalao|bajao)|गाना (?:चलाओ|बजाओ)")
 
 
 def _playing(low: str) -> Optional[Instant]:
