@@ -1,6 +1,6 @@
 # agentd
 
-**An open-source AI agent for your own computer.** Bring your own model and key. Tell it what to do, by typing or by talking, and it works on your files, runs commands, uses the web and a real browser, works inside your desktop apps, and connects to apps like Notion and Todoist. It asks before it changes anything.
+**An open-source AI agent for your own computer.** Bring your own model and key. Tell it what to do, by typing or by talking, and it works on your files, runs commands, uses the web and your own browser, works inside your desktop apps, and connects to apps like Notion and Todoist. It asks before it changes anything.
 
 A desktop app for Windows, and a command line and local API wherever Python runs. No account, no login, no subscription to us: you pay only your AI provider, and everything stays on your computer.
 
@@ -13,24 +13,26 @@ A desktop app for Windows, and a command line and local API wherever Python runs
 | | |
 | --- | --- |
 | **Work on your computer** | List, read, search, create and edit files; run commands; open files and apps. |
-| **Work with documents** | Read PDF, Word, Excel and PowerPoint files, and make and edit Word and Excel files, with working formulas. No Office needed. See [Documents](#documents). |
+| **Work with documents** | Read PDF, Word, Excel and PowerPoint files, photos and scans. Make PDF, Word and Excel files, with working formulas. No Office needed. See [Documents](#documents). |
 | **Use any desktop app** | Notepad, Excel, Paint, Settings, any Windows program. It reads the window as a list of buttons and boxes and clicks and types like a person. For apps with nothing to read (canvases, games, remote desktops) it works from screenshots with a position grid, and can zoom in before small clicks. An orange frame shows which window it is using. |
 | **Talk to it from any app** | Press **Ctrl + Shift + Space** and a small bar opens over whatever you are doing. Speak or type. Your speech is turned into text on your own computer, and answers can be read aloud. |
 | **Go hands-free** | Say **“Hey agentd, open YouTube”** and the bar opens by itself, does it and answers aloud. Its questions are spoken too: just answer “yes” or “no”. Windows only, and off until you turn it on. |
 | **Change your mind mid-task** | Say or type "no, call it plan.txt" while it works. It drops the step it was on and carries on from what you said. (An agent team can only be stopped.) |
 | **Take the computer back** | Use your mouse or keyboard and it waits until you are done. Press **Esc** twice and it stops. |
 | **Do simple things at once** | "Open Notepad", "scroll down", "volume up", "pause the music", "next tab", and from the bar "close this tab", "close Notepad" or "search YouTube for lofi music": done on the spot, without using the AI, so they cost nothing. Some apps that are not installed, such as Spotify, open as their website. |
-| **Use the web** | Search the web, read pages, and drive a real browser window you can watch: click, fill in forms, pick sizes, add to a basket. It can work in several tabs, tell whether a video is really playing, and close its window when you ask. It warns you about look-alike sites such as `amaz0n.com`. |
+| **Use the web** | Search the web and read pages. For everything else it uses **your own Edge or Chrome** (Windows), where you are already signed in: it opens a new tab, reads the page and clicks and types like a person. No extension needed. Unattended automations use a separate browser that is signed in nowhere. It warns you about look-alike sites such as `amaz0n.com`. |
 | **Ask before acting** | Three levels, changeable mid-task: **Ask before acting** (a card with Allow once / Allow for this task / Deny), **Approve routine actions** (a second AI check approves everyday actions and asks you about the rest), and **Full access**. |
-| **Never pay or type secrets on its own** | Buttons that pay or place an order always ask, at every level. It never types passwords, card numbers or one-time codes; it hands those to you. |
+| **Never pay, send or type secrets on its own** | Buttons that pay or place an order always ask, at every level. Before it sends or posts something in your browser or an app, it asks and shows what. It never types passwords, card numbers or one-time codes; it hands those to you. |
 | **Sign in without seeing passwords** | Save a website's login once under **Website passwords**. The agent can sign in with it but never sees it, and only on that website. |
 | **Work as a team** | **Agents** mode: a supervisor splits the task, several agents work at the same time, and a lead writes the answer. You watch each one live. |
-| **Run on a schedule** | **Automations** run a task every day, on weekdays, or every few minutes or hours, with one agent or a team, each with its own model and effort. Or just say it in the chat: "every weekday at 8, give me a short tech news summary". |
+| **Work by itself, and tell you** | **Automations** run at a time, again and again, or when something happens, such as a new file in a folder. They tell you with a notification, and on your phone if you want. Ten are ready to use. See [Automations](#automations). |
+| **Remind you, for free** | "Remind me tomorrow at 9 to call Raju", "set a timer for ten minutes": typed or spoken, understood without the AI. |
+| **Show what it costs** | Under each answer you see the tokens the AI used. Automations stop for the day at a limit you choose. |
 | **Remember you** | It keeps notes about you, and before each task it looks up the notes and past conversations that match. Ask it to search or forget; forgetting also deletes the saved conversations that mention it. It works in Hindi too. Anything that looks like a password or key is never saved. |
 | **Learn your tasks** | **Skills** are instruction files (`SKILL.md`) the agent loads when a task fits. After a task with several steps, press **Save as skill** and it writes one from what it really did. Included: online shopping, web research, desktop apps. |
 | **Keep its place in long tasks** | Every step is kept in a task journal (files, browser, desktop, services, and what each touched), so follow-ups know what was done. In long tasks old results are cleared to save space, and facts it needs are kept as task notes. |
 | **Use your apps** | Connect Notion, Canva, Todoist, Dropbox, Airtable, ClickUp, Linear or Jira by signing in once in your browser; Gmail, Google Calendar and more work through a Zapier account. Any other [MCP](https://modelcontextprotocol.io) server can be added too. See [Connecting apps](#connecting-apps). |
-| **Answer from your chats** | Message it from **Telegram, Discord or Slack**. Its questions arrive as Approve / Reject buttons. A bot obeys only the accounts you link to it. |
+| **Answer from your chats** | Message it from **Telegram, Discord or Slack**. Its questions arrive as Approve / Reject buttons, and automations can report there. A bot obeys only the accounts you link to it. |
 
 ## Talking to it
 
@@ -71,19 +73,45 @@ Measured with two computer voices, it heard 83 of 96 wake phrases, among them fa
 
 agentd starts when you finish a sentence, not while you are still speaking, and it works from the window's controls and still pictures, not live video.
 
+## Automations
+
+Open **Automations** and choose a ready-made one, or say it in the chat: "every weekday at 7:30 tell me the weather in Darbhanga", "tell me when this mouse costs less than 600 rupees", "whenever a file lands in my Downloads, tell me what it is".
+
+| When | |
+| --- | --- |
+| Once | At a date and time |
+| Every day | At a time, on all or some weekdays |
+| Every few minutes or hours | At most every 5 minutes, and only between certain hours if you like |
+| A file arrives in a folder | Once the file is complete, so not in the middle of a download |
+| You open an app | |
+| agentd starts | |
+
+- **It tells you** every time, only when there is something new, or only when it happens and then stops. The last two are for watching prices, results and news.
+- **Ready to use**: remind me, morning briefing, price watch, tell me when it happens, follow a topic, new downloads, bills into an Excel sheet, start of the day, weekly PC check-up, drink water.
+- **On your phone too**: tick **Also send it to my phone** after [linking a bot](#telegram-discord-and-slack).
+- **If one fails**, a once or daily one that only reads is tried again twice, and then you are told. What may change things is never repeated by itself. **Earlier runs** shows the last 20.
+- **Costs stay in hand.** Automations stop for the day at 2 million tokens; change this under **What it costs**. Reminders use no AI and always come.
+
+Automations run only while agentd is running; it may be closed to the tray. A reminder that was due while the computer was off comes when agentd starts again. Watching works by looking every few hours or minutes: agentd does not yet react to a new email or calendar entry.
+
+**Reminders and timers** in plain words need no AI: "remind me in 20 minutes to drink water", "remind me at 5:30 pm that the train goes", "10 minute baad yaad dilana dawai leni hai". Repeating ones, and longer sentences, are set up by the AI.
+
 ## Documents
 
 Ask in plain words: "summarise this PDF", "make an Excel file of my expenses with a total", "write a leave application as a Word file", "change the food cost in budget.xlsx to 7000".
 
 | | Read | Make | Edit |
 | --- | --- | --- | --- |
-| PDF | Yes | No | No |
+| PDF | Yes, also scans | Yes; also join files and take pages out | No |
 | Word (`.docx`) | Yes | Yes | Yes |
 | Excel (`.xlsx`) | Yes | Yes, with formulas | Yes |
 | PowerPoint (`.pptx`) | Yes | No | No |
 
 - Making or editing a file asks you first, and shows what will be written.
-- A scanned PDF holds only pictures of text, so agentd says so instead of guessing. Files with a password, and the old `.doc`, `.xls` and `.ppt` types, cannot be read.
+- Photos, screenshots and scanned pages are read by looking at them, for which the AI you chose must read images.
+- Making a PDF needs Edge, Chrome or Playwright's browser.
+- If no app on your computer opens a file, agentd says so and offers something else, such as a PDF.
+- Files with a password, and the old `.doc`, `.xls` and `.ppt` types, cannot be read.
 - An Excel file with charts or pictures is not edited directly, because they would be lost.
 
 ## Connecting apps
@@ -187,9 +215,11 @@ Other commands: `init` (write a starter `agentd.yaml`), `serve` (run the local A
 
 ## Telegram, Discord and Slack
 
-1. Create a bot with the service, and put its token in `.env` (the names are in [`.env.example`](.env.example)). Restart agentd.
-2. Open **Tools** and, under **Use it from your phone**, click **Link my account**.
-3. Send the code it shows to your bot. The bot answers "Linked".
+1. Make a bot: in Telegram, send `/newbot` to @BotFather; for Discord, make an application on [discord.com/developers](https://discord.com/developers/applications) and turn on its **Message Content Intent**. You get a token.
+2. In agentd, open **Tools** and, under **Use it from your phone**, paste the token and click **Connect**. It is checked with the service and kept in your system keychain. No restart is needed.
+3. Send the code agentd shows to your bot (invite a Discord bot to a server of yours first). The bot answers "Linked".
+
+**Disconnect** stops the bot and forgets its token and the linked accounts. Slack needs two tokens, which go into `.env` (see [`.env.example`](.env.example)); restart agentd, then link your account the same way.
 
 A code works once and for 10 minutes. Until an account is linked the bot obeys nobody, and it never obeys anyone else: strangers cannot give it tasks or press Approve. **Unlink** also stops what that account started. In a group, everyone can read the answers.
 
@@ -204,10 +234,12 @@ Enter keys in the app, or put them in a `.env` file in the folder you run agentd
 | `AGENTD_EFFORT` | Default effort: `low`, `medium` or `high` |
 | `AGENTD_WORKSPACE` | Where relative paths start (default: your home folder) |
 | `PERMISSION_ALLOW` / `PERMISSION_ASK` / `PERMISSION_DENY` | Tool rules, as name patterns like `notion_*` |
-| `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `SLACK_APP_TOKEN` with `SLACK_BOT_TOKEN` | Turn on the chat bots; then link your account in the app |
+| `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `SLACK_APP_TOKEN` with `SLACK_BOT_TOKEN` | Turn on the chat bots without the app. Telegram and Discord can also be connected under **Tools**. An empty value keeps a saved bot off |
 | `AGENTD_KEYCHAIN=0` | Keep API keys in `.env`, and app sign-ins in a file in `data/`, instead of the keychain |
 | `AGENTD_AUTO_RECALL=0` | Do not look up notes and past conversations before each task |
 | `AGENTD_DESKTOP_SCREENSHOTS=0` | No screenshots of desktop apps (for models that cannot read images) |
+| `AGENTD_OWN_BROWSER=0` | Use a separate browser window that is signed in nowhere, instead of your own Edge or Chrome |
+| `AGENTD_DAILY_LIMIT` | Tokens a day at which automations stop, for example `500000`; `0` for no limit |
 | `AGENTD_CONTROL_FRAME=0` | No orange frame around the window the agent uses |
 | `AGENTD_TAKEOVER=0` | Do not wait when you use the mouse or keyboard, and no Esc-twice stop |
 | `AGENTD_INSTANT=0` | Send even "open Notepad" to the AI |
@@ -224,7 +256,7 @@ The rules below are enforced in code, outside the model, so the AI cannot forget
 - **Only linked people** can use the Telegram, Discord and Slack bots.
 - **Ask before changing anything** (unless you choose Full access): files, commands, opening things, desktop clicks and typing, signing in, and connected apps' actions that change something, except those you set to run on their own.
 - **Approve routine actions** only lets the second AI check approve actions that stay on your computer (files, commands, opening things, desktop apps), and only when it clearly says yes. Anything else, or any error, still asks you. Sign-ins, connected apps, payments and hand-overs are never left to it.
-- **Always ask** for anything that pays, orders or subscribes, for that one click only, and before connecting an app or setting up an automation from the chat. A spoken yes is not enough for paying.
+- **Always ask** for anything that pays, orders or subscribes, for that one click only, and before connecting an app or setting up an automation from the chat (a plain reminder needs no question). A spoken yes is not enough for paying.
 - **Closing is never forced.** Windows are closed as their X button does, so an app can still ask about unsaved work.
 - **You see what Windows asks.** When a program asks something like "milk.txt already exists. Do you want to replace it?", the approval card shows that question, not only "Click Yes".
 - **Off limits in every mode:**
@@ -243,7 +275,8 @@ These are guard rails, not a sandbox: a command you approve runs with your own r
 ## Your data
 
 Everything stays in the `data/` folder where agentd runs (`%APPDATA%\agentd\data` for the installed app):
-- automations (SQLite)
+- automations, their last runs and results (SQLite)
+- how many tokens the AI used per day (`usage.json`, only numbers)
 - the audit log
 - the agent's notes about you (`memory.md`) and past tasks (`conversations.jsonl`, secrets removed)
 - your own skills
@@ -253,7 +286,7 @@ Everything stays in the `data/` folder where agentd runs (`%APPDATA%\agentd\data
 - the chat accounts you linked
 - the speech model, if you turned voice on
 
-API keys and app sign-ins are in your system keychain. What you ask goes straight from your computer to the AI provider you chose. Web searches go to DuckDuckGo. Connected apps are contacted directly. The speech model is downloaded from Hugging Face.
+API keys, bot tokens and app sign-ins are in your system keychain. What you ask goes straight from your computer to the AI provider you chose. Web searches go to DuckDuckGo. Connected apps are contacted directly. The speech model is downloaded from Hugging Face.
 
 ## Updates
 
@@ -275,7 +308,7 @@ python -m pytest
 cd desktop && npm run e2e
 ```
 
-`npm run e2e` drives the real app with your configured model: chat, an approval card, a change of mind, a follow-up, stopping a task, an agent team, recents, an automation, the Tools page, the floating bar and the tray. Set `AGENTD_E2E_WAKE` to a WAV file that says “Hey agentd, open my downloads folder” to check the wake words too. `npm run smoke` checks the app starts and its screens work, without a model. [`docs/v1-test-checklist.md`](docs/v1-test-checklist.md) lists what to try by hand.
+`npm run e2e` drives the real app with your configured model: chat, an approval card, a change of mind, a follow-up, stopping a task, an agent team, recents, an automation, a reminder, the Tools page, the floating bar and the tray. Set `AGENTD_E2E_WAKE` to a WAV file that says “Hey agentd, open my downloads folder” to check the wake words too. `npm run smoke` checks the app starts and its screens work, without a model. [`docs/v1-test-checklist.md`](docs/v1-test-checklist.md) lists what to try by hand.
 
 Layout:
 
@@ -284,36 +317,36 @@ agentd/
   runtime/    the agent loop, agent teams, skills, recall, task journal, corrections
   computer/   file, command, web, browser and desktop-app tools, documents, instant commands, hard safety rules
   safety/     approval gate and reviewer, permissions, keys, login vault, look-alike sites, audit log
-  models/     model choice, providers, fallbacks, effort
+  models/     model choice, providers, fallbacks, effort, token counts
   tools/      connected apps: which ones, signing in, and using their tools
-  channels/   Telegram, Discord, Slack, and who is linked to them
-  services/   automations, task runner
+  channels/   Telegram, Discord, Slack, setting up a bot, and who is linked to it
+  services/   automations, what sets them off, reminders, task runner
   server/     local API and the app's screens (ui/)
   voice.py    speech to text on this computer; hearing.py tells it which words to expect
   skills/     bundled SKILL.md files
 desktop/      Electron app and installer build
-docs/         test checklist
+docs/         test checklist, and what people want from such an agent
 tests/
 ```
 
-See [`plan.md`](plan.md) for what is done and where the project is going.
+See [`plan.md`](plan.md) for what is done and where the project is going, and [`docs/what-people-want.md`](docs/what-people-want.md) for why.
 
 ## Credits
 
 The design borrows ideas from other open-source projects. The code is our own, except that the part that notices your mouse and keyboard follows Freefall's:
 
-- [OpenClaw](https://github.com/openclaw/openclaw) (MIT): the browser snapshot view, skills, MCP connections, offering apps in the chat and the loop guard.
+- [OpenClaw](https://github.com/openclaw/openclaw) (MIT): the browser snapshot view, skills, MCP connections, offering apps in the chat, the loop guard, and one-time and triggered automations.
 - [Operator-Use](https://github.com/CursorTouch/Operator-Use) and [UFO](https://github.com/microsoft/UFO) (MIT): desktop windows as lists of controls.
 - [UI-TARS](https://github.com/bytedance/UI-TARS-desktop) and [Agent-S](https://github.com/simular-ai/Agent-S) (Apache-2.0): acting on screenshot positions.
 - [Windows-MCP](https://github.com/CursorTouch/Windows-MCP) (MIT): the control frame.
-- [OpenMausBot](https://github.com/milind-soni/OpenMausBot) (Apache-2.0) and [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT): the reviewer approvals, recall and learned skills.
+- [OpenMausBot](https://github.com/milind-soni/OpenMausBot) (Apache-2.0) and [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT): the reviewer approvals, recall and learned skills; from Hermes also ready-made automations that stay quiet when nothing is new.
 - [Goose](https://github.com/aaif-goose/goose) (Apache-2.0) and [dusk bot](https://github.com/DuskBotAI/duskbot): finding apps a task needs, and automations made in the chat.
 - [Freefall](https://github.com/walidboulanouar/freefall) and [Opensky](https://github.com/saadkamal/opensky) (MIT): taking the computer back, instant commands, the floating bar, and speech on your own computer that starts during your pause.
 - [Jiwa](https://github.com/AryaBandhu/jiwa) (MIT): the wake words and closing tabs by voice.
 - [AnyDive](https://github.com/jd-opensource/AnyDive), [localdive](https://github.com/EschatiaLabs/localdive) and [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) (Apache-2.0), and [Doppio](https://github.com/bigai-nlco/Doppio) (MIT): correcting a running task and talking over spoken answers.
 - "Following the Agent" (Agentrail Research, 2026): the task journal and look-alike warnings.
 
-Desktop control uses [uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) (Apache-2.0). Documents use [pypdf](https://github.com/py-pdf/pypdf) (BSD-3-Clause), [openpyxl](https://foss.heptapod.net/openpyxl/openpyxl) and [python-docx](https://github.com/python-openxml/python-docx) (MIT). Speech uses OpenAI's Whisper (MIT) through [onnx-asr](https://github.com/istupakov/onnx-asr) (MIT). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Desktop control uses [uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows) (Apache-2.0). Documents use [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) (Apache-2.0 or BSD-3-Clause), [pypdf](https://github.com/py-pdf/pypdf) (BSD-3-Clause), [openpyxl](https://foss.heptapod.net/openpyxl/openpyxl) and [python-docx](https://github.com/python-openxml/python-docx) (MIT). Speech uses OpenAI's Whisper (MIT) through [onnx-asr](https://github.com/istupakov/onnx-asr) (MIT). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## License
 
