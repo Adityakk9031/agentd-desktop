@@ -116,7 +116,7 @@ def match(text: str, in_front: bool = True) -> Optional[Instant]:
     if _MORE.search(low):
         return None
 
-    found = _open(plain) or _close(plain) or _scroll(low) or _fixed(low)
+    found = _playing(low) or _open(plain) or _close(plain) or _scroll(low) or _fixed(low)
     return found if found and (in_front or found.kind not in IN_FRONT) else None
 
 
@@ -194,9 +194,13 @@ PAUSE = re.compile(r"pause" + _WHAT + r"|stop the (?:music|song|video)|(?:gaana|
 PLAY = re.compile(r"(?:play|resume|continue)" + _WHAT)
 
 
+def _playing(low: str) -> Optional[Instant]:
+    if PAUSE.fullmatch(low):
+        return Instant("playing", "pause")
+    return Instant("playing", "play") if PLAY.fullmatch(low) else None
+
+
 def _fixed(low: str) -> Optional[Instant]:
-    if PAUSE.fullmatch(low) or PLAY.fullmatch(low):
-        return Instant("playing", "pause" if PAUSE.fullmatch(low) else "play")
     if re.fullmatch(r"(?:take|save)(?: a)? screenshot|screenshot(?: lo)?", low):
         return Instant("screenshot", "")
     for pattern, keys in KEYS.items():
