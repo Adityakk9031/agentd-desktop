@@ -16,10 +16,10 @@ A desktop app for Windows, and a command line and local API wherever Python runs
 | **Work with documents** | Read PDF, Word, Excel and PowerPoint files, and make and edit Word and Excel files, with working formulas. No Office needed. See [Documents](#documents). |
 | **Use any desktop app** | Notepad, Excel, Paint, Settings, any Windows program. It reads the window as a list of buttons and boxes and clicks and types like a person. For apps with nothing to read (canvases, games, remote desktops) it works from screenshots with a position grid, and can zoom in before small clicks. An orange frame shows which window it is using. |
 | **Talk to it from any app** | Press **Ctrl + Shift + Space** and a small bar opens over whatever you are doing. Speak or type. Your speech is turned into text on your own computer, and answers can be read aloud. |
-| **Go hands-free** | Say **“Hey agentd, open YouTube”** and the bar opens by itself, does it and answers aloud. Its questions are spoken too: answer “allow it” or “deny”. Windows only, and off until you turn it on. |
+| **Go hands-free** | Say **“Hey agentd, open YouTube”** and the bar opens by itself, does it and answers aloud. Its questions are spoken too: just answer “yes” or “no”. Windows only, and off until you turn it on. |
 | **Change your mind mid-task** | Say or type "no, call it plan.txt" while it works. It drops the step it was on and carries on from what you said. (An agent team can only be stopped.) |
 | **Take the computer back** | Use your mouse or keyboard and it waits until you are done. Press **Esc** twice and it stops. |
-| **Do simple things at once** | "Open Notepad", "scroll down", "volume up", "next tab", and from the bar "close this tab", "close Notepad" or "search YouTube for lofi music": done on the spot, without using the AI, so they cost nothing. Some apps that are not installed, such as Spotify, open as their website. |
+| **Do simple things at once** | "Open Notepad", "scroll down", "volume up", "pause the music", "next tab", and from the bar "close this tab", "close Notepad" or "search YouTube for lofi music": done on the spot, without using the AI, so they cost nothing. Some apps that are not installed, such as Spotify, open as their website. |
 | **Use the web** | Search the web, read pages, and drive a real browser window you can watch: click, fill in forms, pick sizes, add to a basket. It can work in several tabs, tell whether a video is really playing, and close its window when you ask. It warns you about look-alike sites such as `amaz0n.com`. |
 | **Ask before acting** | Three levels, changeable mid-task: **Ask before acting** (a card with Allow once / Allow for this task / Deny), **Approve routine actions** (a second AI check approves everyday actions and asks you about the rest), and **Full access**. |
 | **Never pay or type secrets on its own** | Buttons that pay or place an order always ask, at every level. It never types passwords, card numbers or one-time codes; it hands those to you. |
@@ -38,10 +38,23 @@ Open **Voice** in the menu and choose a speech model. It is downloaded once and 
 
 | Speech model | Download | Good for |
 | --- | --- | --- |
-| Quick | 78 MB | Short commands in clear English; about 1.5 to 3 seconds a phrase on a 2-core laptop |
-| Better with accents and Hindi | 250 MB | Accents and other languages; several times slower |
+| Quick, for English | 78 MB | Commands and requests in English, also with an Indian accent; Hindi rarely works with it; about 2 to 4 seconds a phrase on a 2-core laptop |
+| For Hindi and strong accents | 250 MB | Whole Hindi sentences and other languages; about 5 to 8 seconds a phrase on the same laptop |
+
+agentd listens for English and Hindi. For another language, choose it under **Language you speak**.
 
 In the desktop app, **Ctrl + Shift + Space** opens the bar over any app. If another program already uses those keys, set the Windows environment variable `AGENTD_SHORTCUT`, for example to `Control+Alt+Space`. The bar does not appear in screenshots or screen sharing.
+
+### What helps it understand you
+
+- **It knows what to expect.** The speech model is told agentd's commands, well-known sites and the names of the apps on your computer.
+- **It goes by the sound.** "Open Spotty Pie" opens Spotify and "next step" means next tab, but only when one name is clearly the closest. A longer request with a wrong word in it goes to the AI, which usually works out what you meant.
+- **Answer as you would a person**: "yes", "okay", "haan", "no", "nahi", or "always" for the rest of the task. "Stop", "please stop", "ruko" and "bas karo" end what it is doing.
+- **Before it sends, posts or deletes something, "yes" is not enough**: say "send it" or "allow it", so that someone else's yes in the room cannot do it.
+- **Short Hindi commands** such as "gaana band karo" or "आवाज़ बढ़ाओ" are done at once, with the larger model.
+- **"Pause the music"** pauses exactly what is playing, and tells you what it paused.
+
+Tested with computer voices only, not with real people: of about 30 everyday commands with some room noise, two Indian voices got 27 of 31 and 24 of 30 right, and two American ones 59 of 61. The larger model understood all 16 Hindi recordings. Hiss, typing, coughs and claps were never taken for a command. Single words such as "mute" or "play" are missed most often; "play the music" works better.
 
 ### Hands-free: "Hey agentd"
 
@@ -49,14 +62,14 @@ Turn voice on, then tick **Listen for “Hey agentd”** in the same window or i
 
 - **It stops listening** after 30 seconds of quiet, or when you say "go to sleep". Say "stop" to end what it is doing.
 - **The microphone stays on** while this is ticked, and the tray icon's label says so. A small model that comes with the app listens for the words on your computer; it uses about 7% of one processor core on a 2-core laptop, and hears nothing else.
-- **The wake words are English.** What you say after them can be in any language the speech model knows.
+- **The wake words are English.** What you say after them can be in the language you chose.
 - **While the bar is open, anyone it hears can give it a command**, and so can a video. Keep the access level on "Ask before acting" when others are around. Payments always need a click, never a voice.
 
 Measured with two computer voices, it heard 83 of 96 wake phrases, among them fast, slow, quiet and noisy ones; most it missed had a second voice almost as loud, or were said very fast. It did not wake once in 1.7 hours of recorded people reading aloud. Your voice, accent and room may do better or worse.
 
 ### Limits
 
-agentd starts when you finish a sentence, and it works from the window's controls and still pictures, not live video.
+agentd starts when you finish a sentence, not while you are still speaking, and it works from the window's controls and still pictures, not live video.
 
 ## Documents
 
@@ -211,7 +224,7 @@ The rules below are enforced in code, outside the model, so the AI cannot forget
 - **Only linked people** can use the Telegram, Discord and Slack bots.
 - **Ask before changing anything** (unless you choose Full access): files, commands, opening things, desktop clicks and typing, signing in, and connected apps' actions that change something, except those you set to run on their own.
 - **Approve routine actions** only lets the second AI check approve actions that stay on your computer (files, commands, opening things, desktop apps), and only when it clearly says yes. Anything else, or any error, still asks you. Sign-ins, connected apps, payments and hand-overs are never left to it.
-- **Always ask** for anything that pays, orders or subscribes, for that one click only, and before connecting an app or setting up an automation from the chat. A spoken yes is not enough.
+- **Always ask** for anything that pays, orders or subscribes, for that one click only, and before connecting an app or setting up an automation from the chat. A spoken yes is not enough for paying.
 - **Closing is never forced.** Windows are closed as their X button does, so an app can still ask about unsaved work.
 - **You see what Windows asks.** When a program asks something like "milk.txt already exists. Do you want to replace it?", the approval card shows that question, not only "Click Yes".
 - **Off limits in every mode:**
@@ -276,7 +289,7 @@ agentd/
   channels/   Telegram, Discord, Slack, and who is linked to them
   services/   automations, task runner
   server/     local API and the app's screens (ui/)
-  voice.py    speech to text on this computer
+  voice.py    speech to text on this computer; hearing.py tells it which words to expect
   skills/     bundled SKILL.md files
 desktop/      Electron app and installer build
 docs/         test checklist
