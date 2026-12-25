@@ -20,6 +20,7 @@ READY_SECONDS = 10  # a page starts describing itself only once somebody asks
 
 _NAME, _TYPE, _ID, _CLASS, _OFFSCREEN, _RECT, _VALUE, _PASSWORD, _FOCUSABLE, _ENABLED = (
     30005, 30003, 30011, 30012, 30022, 30001, 30045, 30019, 30009, 30010)
+_ARIA, _CAN_PRESS = 30102, 30031  # what the page says about a part; whether pressing it does something
 _ALL = (_NAME, _TYPE, _ID, _CLASS, _OFFSCREEN, _RECT, _VALUE, _PASSWORD, _FOCUSABLE, _ENABLED)
 _DESCENDANTS = 4
 
@@ -42,6 +43,45 @@ def _request(client):
         request.AddProperty(number)
     request.TreeScope = 1
     return request
+
+
+def _page_request(client):
+    request = _request(client)
+    request.AddProperty(_ARIA)
+    request.AddProperty(_CAN_PRESS)
+    return request
+
+
+_PLAIN = {50020, 50026, 50025, 50007, 50006}  # text, blocks, list items, pictures: what sites build their own buttons from
+_BUTTON_AREA = 90000                           # larger things that react to a click are whole cards or sections
+
+
+def _own_kind(elements: List[Any], at: int) -> Tuple[str, str]:
+    """(kind, name) of a control a site has built itself from plain blocks, such as the answer box and the "Save" of a
+    chat panel; ("", "") for ordinary text. Without this they could only be used from a picture."""
+    element = elements[at]
+    if element.CachedControlType not in _PLAIN:
+        return "", ""
+    aria = str(element.GetCachedPropertyValue(_ARIA) or "")
+    if element.CachedIsKeyboardFocusable and "multiline=" in aria and "readonly=true" not in aria and element.CachedControlType == _GROUP:
+        return "textbox", ""
+    if not element.GetCachedPropertyValue(_CAN_PRESS):
+        return "", ""
+    box = _box(element)
+    if not 60 < _area(box) < _BUTTON_AREA:
+        return "", ""
+    words = [" ".join((element.CachedName or "").split())]
+    for other in elements[at + 1:at + 12]:
+        inner = _box(other)
+        if not (box[0] - 1 <= inner[0] and box[1] - 1 <= inner[1] and inner[2] <= box[2] + 1 and inner[3] <= box[3] + 1):
+            break
+        if other.CachedControlType in _KINDS:
+            return "", ""  # it only holds a real control, which is listed itself
+        name = " ".join((other.CachedName or "").split())
+        if name and not any(name in said for said in words):
+            words.append(name)
+    name = " ".join(w for w in words if w)
+    return ("button", name) if 0 < len(name) <= 80 else ("", "")
 
 
 def _each(found) -> List[Any]:
@@ -219,15 +259,16 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
     on_screen = client.CreatePropertyCondition(_OFFSCREEN, False)
     elements: List[Any] = []
     for _ in range(6):  # a page that is still loading has next to nothing on it
-        elements = _each(page.FindAllBuildCache(_DESCENDANTS, on_screen, _request(client)))
+        elements = _each(page.FindAllBuildCache(_DESCENDANTS, on_screen, _page_request(client)))
         if len(elements) > 8:
             break
         time.sleep(0.6)
         page = parts_of(window, 1).page or page
 
-    def add(element, kind: str, on_page: bool = True) -> str:
+    def add(element, kind: str, on_page: bool = True, built: bool = False) -> str:
         ref = f"d{len(refs) + 1}"
         refs[ref] = auto.Control.CreateControlFromElement(element)
+        refs[ref].agentd_built = kind if built else ""  # its words are in the parts inside it: see words_of
         if on_page:
             kinds[ref] = kind
         return ref
@@ -260,7 +301,7 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
             text.clear()
 
     cut = False
-    for element in elements:
+    for at, element in enumerate(elements):
         box, number = _box(element), element.CachedControlType
         if _area(box) < 9:
             continue
@@ -268,6 +309,10 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
         kind = _KINDS.get(number) or (_MAYBE.get(number) if element.CachedIsKeyboardFocusable and name else None)
         if kind and number == _TEXT:
             kind = None  # a paragraph that can be focused is still only text
+        own = ""
+        if not kind:
+            own, words = _own_kind(elements, at)
+            kind, name = own or kind, words or name
         middle = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
         inside = holder[0] <= middle[0] <= holder[2] and holder[1] <= middle[1] <= holder[3]
         if kind:
@@ -277,9 +322,9 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
                 cut = True
                 break
             flush()
-            lines.append(_line(element, kind, add(element, kind), secret) + ("" if element.CachedIsEnabled else " (switched off)"))
+            lines.append((f'- {kind} "{name}" [ref={add(element, kind, built=True)}]' if own else _line(element, kind, add(element, kind), secret)) + ("" if element.CachedIsEnabled else " (switched off)"))
             holder, holder_name, holder_kind = box, name, kind
-        elif number == _TEXT and name:
+        elif (number == _TEXT or (number == 50007 and not _holds_more(elements, at))) and name:
             if inside and name.lower() in holder_name.lower():
                 continue  # already said by the link or button it is in
             text.append(name)
@@ -300,6 +345,25 @@ def _look(window, refs: Dict[str, Any], kinds: Dict[str, str], secret: Callable[
     return (f"Web page: {title}\n" + "\n".join(top) + "\n"
             + "[Only the part on the screen is listed. {PageDown} with desktop_keys shows the next part; desktop_find looks in the whole page.]\n"
             + "\n".join(out) + ("\n[...more on this part of the screen than fits]" if cut else ""))
+
+
+def words_of(control) -> str:
+    """What a control that a site built itself says right now, for the question to the user and the rules about paying and sending."""
+    client = _client()
+    words: List[str] = []
+    for part in _each(control.Element.FindAllBuildCache(7, client.CreateTrueCondition(), _request(client)))[:12]:  # it and all in it
+        name = " ".join((part.CachedName or "").split())
+        if name and not any(name in said for said in words):
+            words.append(name)
+    return " ".join(words)
+
+
+def _holds_more(elements: List[Any], at: int) -> bool:
+    """Whether what follows is inside this one. A list item with nothing in it carries its text itself."""
+    if at + 1 >= len(elements):
+        return False
+    box, inner = _box(elements[at]), _box(elements[at + 1])
+    return box[0] <= inner[0] and box[1] <= inner[1] and inner[2] <= box[2] and inner[3] <= box[3] and box != inner
 
 
 def find(window, wanted: str) -> Tuple[int, List[str]]:

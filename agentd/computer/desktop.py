@@ -318,6 +318,11 @@ def _not_the_browsers_door(window, control=None) -> None:
 
 
 def _label(control) -> str:
+    built = getattr(control, "agentd_built", "")
+    if built == "textbox":
+        return "the text box"
+    if built:
+        return web_window.words_of(control)[:80] or "a button without words"
     return re.sub(r"\s+", " ", (control.Name or control.ControlTypeName or "").strip())[:80]
 
 

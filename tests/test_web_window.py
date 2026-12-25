@@ -32,6 +32,18 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Test mail %s</title>
 <p>The treasure is under the old tree</p>"""
 
 
+# A question panel as job and chat sites build it: no real buttons or boxes, only blocks that react
+PANEL = """<!doctype html><meta charset=utf-8><title>Panel %s</title><style>.off{opacity:.4;pointer-events:none}.ed{border:1px solid;min-height:28px;width:300px}
+input[type=radio]{position:absolute;opacity:0}.b{width:120px;cursor:pointer}</style><h1>Developer</h1><ul id=log></ul><div id=form></div><div class=b tabindex=0 onclick="log('paid')"><span>Pay now</span></div>
+<script>const Q=[["Years of experience?"],["Expected pay?","skip"],["Will you move?","Yes","No"]];let i=0;const got=[],$=(t,c)=>{const e=document.createElement(t);e.className=c||'';return e};
+const log=t=>{const l=$('li');l.textContent=t;document.getElementById('log').append(l)};
+function next(a){if(a){got.push(a);log(a)}const f=document.getElementById('form');f.innerHTML='';if(i>=Q.length){log('Applied with '+got.join(' + '));return}
+const q=Q[i++];log(q[0]);let v='';const s=$('div','b off');s.textContent='Save';s.tabIndex=0;s.onclick=()=>next(v);
+if(q.length>2)q.slice(1).forEach((c,n)=>{const d=$('div');d.innerHTML=`<input type=radio name=r id=r${n}><label for=r${n}>${c}</label>`;d.firstChild.onchange=()=>{v=c;s.classList.remove('off')};f.append(d)});
+else{const e=$('div','ed');e.contentEditable=true;e.oninput=()=>{v=e.textContent;s.classList.toggle('off',!v)};f.append(e)}
+if(q[1]=='skip'){const c=$('div','b');c.innerHTML='<span>Skip this question</span>';c.onclick=()=>next('skipped');f.append(c)}f.append(s)}next()</script>"""
+
+
 def _browser():
     try:
         return desktop._browser_program("edge")
@@ -43,12 +55,12 @@ def _browser():
 
 
 @pytest_asyncio.fixture
-async def page(tmp_path):
+async def page(tmp_path, request):
     program = _browser()
     if not program:
         pytest.skip("no Edge or Chrome")
     mark = f"t{os.getpid()}{int(time.time()) % 100000}"
-    (tmp_path / "page.html").write_text(PAGE % (mark, mark), encoding="utf-8")
+    (tmp_path / "page.html").write_text(getattr(request, "param", None) and request.param % mark or PAGE % (mark, mark), encoding="utf-8")
     profile = tmp_path / "profile"
     process = subprocess.Popen([program, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
                                 "--inprivate" if "edge" in program.lower() else "--incognito",  # else Edge signs in with the account of Windows
@@ -233,3 +245,25 @@ async def test_the_page_in_front_is_read_not_one_of_another_tab(page, tmp_path):
     assert "This is the second page" in seen and "You have 3 letters" not in seen
     first = re.search(r"Test mail [^|\[]*\[ref=(\w+)\]", seen).group(1)
     assert "You have 3 letters" in await me.use("desktop_click", ref=first) and not me.asked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", [PANEL], indirect=True)
+async def test_a_panel_built_from_plain_blocks_is_used_like_real_buttons(page):
+    """The answer box, "Save", "Skip" and Yes/No of a job site were invisible: every answer took several pictures."""
+    user = Person(True)
+    shown = await user.use("desktop_read")
+    assert "Years of experience?" in shown and 'textbox ""' in shown and 'button "Save"' in shown
+    box, save = (re.search(rf'- {kind} "{name}" \[ref=(\w+)\]', shown)[1] for kind, name in (("textbox", ""), ("button", "Save")))
+    shown = await user.use("desktop_do", steps=[{"action": "type", "ref": box, "text": "0"}, {"action": "click", "ref": save}])
+    assert "Expected pay?" in shown and "Skip this question" in shown
+    assert 'Type into "the text box": 0' in user.asked[-1][2] and 'Click "Save"' in user.asked[-1][2]
+    shown = await user.use("desktop_click", ref=re.search(r'"Skip this question" \[ref=(\w+)', shown)[1])
+    assert "Will you move?" in shown
+    yes = re.search(r'- radio "Yes" \[ref=(\w+)', shown)[1]
+    shown = await user.use("desktop_click", ref=yes)
+    shown = await user.use("desktop_click", ref=re.search(r'- button "Save" \[ref=(\w+)', shown)[1])
+    assert "Applied with 0 + skipped + Yes" in shown
+    # The rules about paying know such a button too
+    user.says = False
+    assert "did not approve" in await user.use("desktop_click", ref=await user.ref("Pay now")) and user.asked[-1][0] == "purchase"
