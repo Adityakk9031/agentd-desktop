@@ -651,8 +651,61 @@ def _open_app(name: str, look: bool = True) -> str:
     return f"Opened {name}.\n\n" + _snapshot()
 
 
+def _tab_names(window) -> List[str]:
+    """The tabs of a window that has them (Notepad, Edge, Terminal, File Explorer)."""
+    if web_window.is_browser(window, _process_name):
+        return [" ".join(t.CachedName.split()) for t in web_window.parts_of(window, 0).tabs]
+    names: List[str] = []
+
+    def walk(control, depth: int) -> None:
+        for child in control.GetChildren():
+            if child.ControlTypeName == "TabItemControl":
+                names.append(" ".join((child.Name or "").split()))
+            elif child.ControlTypeName == "ListControl" and control.ControlTypeName != "TabControl":
+                continue  # a list of files, not the list a tab bar keeps its tabs in
+            elif depth < 6 and child.ControlTypeName not in ("DocumentControl", "MenuBarControl", "TreeControl"):
+                walk(child, depth + 1)
+
+    try:
+        walk(window, 0)
+    except Exception:
+        return []
+    return names
+
+
+def _closing(window, called: str) -> tuple:
+    """(whether only the tab in front is meant, how to ask for it). "Close my notes" is one tab, "close Notepad" is the window."""
+    title, tabs = " ".join((window.Name or "").split()), _tab_names(window)
+    app = title.rsplit(" - ", 1)[-1]
+    if len(tabs) > 1:
+        said = called.lower()  # it must be the name of a tab: Word's "Home" and "Insert" are tabs too, but not documents
+        if said and said not in app.lower() and said in title.lower() and any(said in tab.lower() for tab in tabs):
+            return True, f"Close the tab {title.rsplit(' - ', 1)[0][:80]} in {app}"
+        return False, f"Close the window {title} with its {len(tabs)} tabs"
+    return False, f"Close the window {title}"
+
+
+def _close_tab(window, called: str) -> str:
+    """Only the tab in front, by its usual key; the other tabs stay."""
+    import uiautomation as auto
+
+    before, title = len(_tab_names(window)), window.Name
+    _in_front(window)
+    if window.Name != title:
+        raise ValueError("Another tab came to the front. Look at the window again.")
+    auto.SendKeys("{Ctrl}w", waitTime=0.3)
+    for _ in range(10):
+        time.sleep(0.25)
+        if len(_tab_names(window)) < before:
+            return f"Closed {called}."
+    worker().window = window
+    return f"{called} is still open. It may be asking whether to save."
+
+
 def _close_window(window, called: str = "") -> str:
     """Ask a window to close, as its X button does. Never forces it, so unsaved work is not lost."""
+    if _closing(window, called)[0]:
+        return _close_tab(window, called)
     name, handle = called or window.Name, window.NativeWindowHandle  # titles can hold private things: use the words given
     if worker().window is not None and worker().window.NativeWindowHandle == handle:
         worker().window = None
@@ -1127,9 +1180,10 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         return await w.run(_switch, window_title)
 
     async def desktop_close(window_title: str) -> str:
-        """Close one open window by (part of) its title, like its X button. If it asks about unsaved work, ask the user what they want; never throw work away yourself."""
+        """Close one open window, or one tab, by (part of) its title, like its X button. If it asks about unsaved work, ask the user what they want; never throw work away yourself."""
         window = await w.run(_find_window, window_title)
-        if not await ask(f"Close the window {await w.run(lambda: window.Name)}"):
+        _, title = await w.run(_closing, window, window_title)
+        if not await ask(title):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
         await hands_off()
         return await w.run(_close_window, window, window_title)

@@ -227,9 +227,26 @@ async def test_a_window_is_closed_only_when_allowed_and_only_that_one(notepad):
 
 
 @windows_only
+def test_closing_one_of_several_tabs_leaves_the_others(monkeypatch):
+    class Window:
+        Name = "shopping.txt - Notepad"
+
+    monkeypatch.setattr(desktop, "_tab_names", lambda window: ["shopping.txt", "poem.txt"])
+    assert desktop._closing(Window(), "shopping") == (True, "Close the tab shopping.txt in Notepad")
+    assert desktop._closing(Window(), "Notepad") == (False, "Close the window shopping.txt - Notepad with its 2 tabs")
+    monkeypatch.setattr(desktop, "_tab_names", lambda window: ["shopping.txt"])
+    assert desktop._closing(Window(), "shopping")[0] is False
+    monkeypatch.setattr(desktop, "_tab_names", lambda window: ["Home", "Insert", "Layout"])  # a ribbon, as in Word
+    assert desktop._closing(Window(), "shopping")[0] is False
+
+
+@windows_only
 def test_an_app_that_vanishes_while_closing_counts_as_closed(monkeypatch):
     class Gone:
-        Name, NativeWindowHandle = "Private title - App", 42
+        Name, NativeWindowHandle, ClassName = "Private title - App", 42, ""
+
+        def GetChildren(self):
+            return []
 
         def GetWindowPattern(self):
             raise OSError("no subscribers")

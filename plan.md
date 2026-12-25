@@ -1186,3 +1186,5 @@ shopping, trains, translation, a form and others), three across both. Fixed on t
   "Pick an app" and the call waits. agentd now looks first, never waits there, and offers a PDF
   or a free program.
 - **Keys like `68*2.54`** can be pressed in one go; before, every digit was a click.
+- **Closing one of several tabs** (Notepad, Edge) asked the whole window to close. A name that is
+  only a tab's now closes that tab, and closing a window says how many tabs go with it.
