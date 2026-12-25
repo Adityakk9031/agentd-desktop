@@ -26,6 +26,14 @@ _CHANNELS = (
 )
 
 
+def make_channel(name: str, token: str) -> MessagingChannel:
+    """The bot of one service, with a token given in the app."""
+    for _, module_name, class_name in _CHANNELS:
+        if module_name.endswith(f".{name}"):
+            return getattr(importlib.import_module(module_name), class_name)(token)
+    raise ValueError(f"No chat app is called {name}")
+
+
 def build_channel_manager(workflow_service) -> ChannelManager:
     """Register every configured channel; skip the rest silently."""
     manager = ChannelManager(workflow_service)
@@ -36,5 +44,5 @@ def build_channel_manager(workflow_service) -> ChannelManager:
             adapter_cls = getattr(importlib.import_module(module_name), class_name)
             manager.register(adapter_cls())
         except Exception as exc:
-            logger.warning(f"Failed to initialize {class_name} ({env_var} set): {exc}")
+            logger.warning(f"Failed to initialize {class_name} ({env_var} set): {type(exc).__name__}")
     return manager

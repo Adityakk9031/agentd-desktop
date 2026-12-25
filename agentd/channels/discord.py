@@ -81,8 +81,22 @@ class DiscordChannel(MessagingChannel):
         intents.message_content = True
         self._client = discord.Client(intents=intents)
         self._register_events()
-        self._task = asyncio.create_task(self._client.start(self.token))
+        self._task = asyncio.create_task(self._run())
         logger.info("Discord gateway connecting (allowed channels: %s)", self.allowed or "any, linked people only")
+
+    async def _run(self) -> None:
+        assert self._client is not None
+        try:
+            await self._client.start(self.token)
+        except asyncio.CancelledError:
+            raise
+        except discord.LoginFailure:
+            self.problem = "Discord no longer accepts this bot's token. Paste a new one from its Bot page."
+        except discord.PrivilegedIntentsRequired:
+            self.problem = "The bot may not read messages. On its Bot page, turn on Message Content Intent, then connect it again."
+        except Exception as exc:
+            self.problem = "The connection to Discord was lost. Connect the bot again, or restart agentd."
+            logger.warning(f"Discord stopped: {type(exc).__name__}")
 
     async def stop(self) -> None:
         if self._client:
@@ -128,6 +142,11 @@ class DiscordChannel(MessagingChannel):
         channel = self._get_channel(chat_ref)
         if channel is not None:
             await channel.send(text[:2000])
+
+    async def send_private(self, person_id: str, text: str) -> None:
+        if self._client is not None:
+            person = self._client.get_user(int(person_id)) or await self._client.fetch_user(int(person_id))
+            await person.send(text[:2000])
 
     def _get_channel(self, chat_ref: str) -> Optional[Any]:
         if self._client is None:

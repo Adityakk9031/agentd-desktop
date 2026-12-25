@@ -20,6 +20,7 @@ load_dotenv()
 from agentd.safety.keys import load_keys  # noqa: E402
 
 load_keys()  # API keys saved in the OS keychain (a key in .env or the environment wins)
+load_keys(("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN"), blank_means_off=True)  # bots set up in the app
 
 from agentd.models.client import AllModelsFailed
 from agentd.server.origins import allowed_origins, refusal
@@ -82,6 +83,8 @@ async def lifespan(app: FastAPI):
     from agentd.channels import build_channel_manager
     channel_manager = build_channel_manager(workflow_service)
     await channel_manager.start_all()
+    from agentd.channels.bots import look_up
+    looking = asyncio.create_task(look_up(channel_manager))
 
     async def run_automation_task(task: str, mode: str, access: str = "ask"):
         from agentd.safety.gate import ActionGate
@@ -95,7 +98,7 @@ async def lifespan(app: FastAPI):
         return await workflow_service.run_agent(task, gate=gate)
 
     global scheduler
-    scheduler = AutomationScheduler(automation_store, run_automation_task)
+    scheduler = AutomationScheduler(automation_store, run_automation_task, to_phone=channel_manager.tell_linked)
     scheduler.start()
     warming = asyncio.create_task(_warm_up()) if API_TOKEN else None  # the desktop app: be ready before the first message
     active = list(channel_manager.channels.keys())
@@ -103,6 +106,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    looking.cancel()
     if warming is not None:
         warming.cancel()
     from agentd.tools.connected import close_all
@@ -433,8 +437,43 @@ async def list_chat_apps():
     return {"apps": [{
         "id": name, "name": label, "running": name in running and running[name].configured,
         "missing": [variable for variable in variables if not os.getenv(variable)],
+        "bot": getattr(getattr(running.get(name), "about", None), "name", ""),
+        "url": getattr(getattr(running.get(name), "about", None), "url", ""),
+        "problem": getattr(running.get(name), "problem", ""),
         "people": channel_manager.links.people(name) if channel_manager else [],
     } for name, label, variables in CHAT_APPS]}
+
+
+class BotToken(BaseModel):
+    token: str
+
+
+@app.post("/api/chat-apps/{name}/token")
+async def connect_bot(name: str, request: BotToken):
+    """Check a bot's token, start the bot and keep the token in the keychain. The token is never sent back."""
+    from agentd.channels import bots
+
+    if channel_manager is None:
+        raise HTTPException(status_code=503, detail="agentd is still starting. Try again in a moment.")
+    try:
+        about = await bots.connect(channel_manager, name, request.token)
+    except bots.BotError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"bot": about.name, "url": about.url}
+
+
+@app.delete("/api/chat-apps/{name}/token")
+async def disconnect_bot(name: str):
+    """Stop a bot and forget its token and everybody linked to it."""
+    from agentd.channels import bots
+
+    if channel_manager is None:
+        raise HTTPException(status_code=503, detail="agentd is still starting. Try again in a moment.")
+    try:
+        await bots.disconnect(channel_manager, name)
+    except bots.BotError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True}
 
 
 @app.post("/api/chat-apps/{name}/code")
@@ -569,7 +608,14 @@ class AutomationRequest(BaseModel):
     name: str
     task: str
     mode: str = "single"
-    kind: str = "daily"
+    kind: str = "daily"  # "once" | "daily" | "interval" | "event"
+    at: str = ""  # once only: 2026-12-31T18:00
+    event: str = ""  # event only: "folder" | "app" | "start"
+    watch: str = ""  # event only: the folder, or the app's name
+    reminder: bool = False  # only tell the text; no agent runs
+    notify: str = "always"  # "always" | "news": only when there is something new | "never"
+    until_found: bool = False  # with "news": stop after the first time
+    phone: bool = False  # also send it to the linked chat accounts
     every_minutes: int = 60
     daily_time: str = "09:00"
     model: str = ""  # "provider:model"; empty = same model as the chat
@@ -605,10 +651,40 @@ async def create_automation(request: AutomationRequest):
 
 @app.patch("/api/automations/{automation_id}")
 async def toggle_automation(automation_id: str, request: AutomationToggle):
-    automation = automation_store.set_enabled(automation_id, request.enabled)
+    from agentd.services.automations import AutomationError
+
+    try:
+        automation = automation_store.set_enabled(automation_id, request.enabled)
+    except AutomationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if automation is None:
         raise HTTPException(status_code=404, detail="Automation not found")
     return _automation_json(automation)
+
+
+@app.put("/api/automations/{automation_id}")
+async def change_automation(automation_id: str, request: AutomationRequest):
+    from agentd.services.automations import AutomationError
+
+    try:
+        automation = automation_store.update(automation_id, **request.model_dump())
+    except AutomationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if automation is None:
+        raise HTTPException(status_code=404, detail="Automation not found")
+    return _automation_json(automation)
+
+
+@app.get("/api/automations/{automation_id}/runs")
+async def automation_runs(automation_id: str):
+    """Its last runs, newest first."""
+    return {"runs": automation_store.runs(automation_id)}
+
+
+@app.post("/api/notices/take")
+async def take_notices():
+    """What automations have to tell and nobody was shown yet. Each is given out once: the desktop app shows it."""
+    return {"notices": automation_store.take_notices()}
 
 
 @app.delete("/api/automations/{automation_id}")
@@ -634,7 +710,10 @@ async def _instant(request: TaskRequest) -> Optional[SubmitResponse]:
     from agentd.computer import instant
     from agentd.runtime.agent import Agent
 
-    done = await instant.run(request.task, in_front=request.source == "bar")
+    from agentd.services.reminders import set_reminder
+
+    reminder = await asyncio.to_thread(set_reminder, request.task, automation_store) if instant.enabled() else None
+    done = {"answer": reminder, "ok": True, "kind": "reminder"} if reminder else await instant.run(request.task, in_front=request.source == "bar")
     if done is None:
         return None
     audit_log.log(node="instant", event=f"{done['kind']}: {request.task}"[:500], value=done["answer"][:200],

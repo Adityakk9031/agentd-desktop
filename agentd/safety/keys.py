@@ -66,8 +66,25 @@ def store_key(name: str, value: str, env_path: Optional[Path] = None) -> str:
     return "env-file"
 
 
-def load_keys(names: Optional[Iterable[str]] = None) -> List[str]:
-    """Put keys from the keychain into the environment, unless already set there. Returns the names loaded."""
+def remove_key(name: str, env_path: Optional[Path] = None) -> None:
+    """Forget a key everywhere agentd keeps it: this process, the keychain and .env."""
+    os.environ.pop(name, None)
+    _remove_from_env_file(name, env_path)
+    if not keychain_enabled():
+        return
+    try:
+        import keyring
+
+        if keyring.get_password(SERVICE, name) is not None:
+            keyring.delete_password(SERVICE, name)
+    except Exception as exc:
+        logger.warning(f"Could not remove {name} from the keychain: {type(exc).__name__}")
+
+
+def load_keys(names: Optional[Iterable[str]] = None, blank_means_off: bool = False) -> List[str]:
+    """Put keys from the keychain into the environment, unless already set there. Returns the names loaded.
+
+    blank_means_off: a name that is set but empty stays empty, so TELEGRAM_BOT_TOKEN= switches a saved bot off."""
     if not keychain_enabled():
         return []
     loaded = []
@@ -75,7 +92,7 @@ def load_keys(names: Optional[Iterable[str]] = None) -> List[str]:
         import keyring
 
         for name in names or key_names():
-            if os.environ.get(name):
+            if os.environ.get(name) or (blank_means_off and name in os.environ):
                 continue
             value = keyring.get_password(SERVICE, name)
             if value:

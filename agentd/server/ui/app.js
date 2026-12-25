@@ -810,41 +810,81 @@ async function loadChatApps() {
       const shown = linkCodes[app.id];
       if (shown && (Date.now() > shown.until || app.people.map((p) => p.linked_at).join() !== shown.people)) delete linkCodes[app.id];
     }
+    if (list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") {  // somebody is typing a token
+      chatAppsTimer = setTimeout(loadChatApps, 2000);
+      return;
+    }
     list.replaceChildren(...apps.filter((app) => app.id !== "slack" || !app.missing.length).flatMap(chatAppRows));
     if (Object.keys(linkCodes).length && $("view-tools").classList.contains("active")) chatAppsTimer = setTimeout(loadChatApps, 2000);
   } catch (error) { list.replaceChildren(el("p", { class: "note fail" }, error.message)); }
 }
 
 const CHAT_APP_STEPS = {
-  telegram: ["1. In Telegram, open @BotFather and send /newbot. It gives you a token.",
-    "2. Add the line TELEGRAM_BOT_TOKEN=your token to agentd's .env file.",
-    "3. Restart agentd, come back here and link your account."],
-  discord: ["1. On discord.com/developers, make an application with a bot, turn on Message Content Intent, and copy the bot's token.",
-    "2. Invite the bot to a server of yours.",
-    "3. Add the line DISCORD_BOT_TOKEN=your token to agentd's .env file.",
-    "4. Restart agentd, come back here and link your account."],
+  telegram: ["1. In Telegram, open @BotFather and send /newbot. Choose a name; it answers with a token.",
+    "2. Paste the token here and click Connect.",
+    "3. Send your bot the code agentd then shows. After that it obeys only you."],
+  discord: ["1. On discord.com/developers, make an application. On its Bot page, turn on Message Content Intent and click Reset Token.",
+    "2. Paste the token here and click Connect.",
+    "3. Invite the bot to a server of yours, and send it the code agentd then shows."],
 };
+const botDrafts = {};  // what is typed so far: the rows are drawn anew while a code is on show
+const botErrors = {};
+
+function tokenForm(app) {
+  const input = el("input", { type: "password", placeholder: `Paste your ${app.name} bot token`, "aria-label": `${app.name} bot token`,
+    autocomplete: "off", spellcheck: "false", value: botDrafts[app.id] || "", oninput: () => { botDrafts[app.id] = input.value; } });
+  const button = el("button", { class: "btn small", type: "submit" }, "Connect");
+  const form = el("form", { class: "token-form", onsubmit: async (event) => {
+    event.preventDefault();
+    if (!input.value.trim()) return input.focus();
+    button.disabled = input.disabled = true;
+    button.textContent = "Checking…";
+    delete botErrors[app.id];
+    try {
+      await api(`/api/chat-apps/${app.id}/token`, { method: "POST", body: JSON.stringify({ token: input.value.trim() }) });
+      delete botDrafts[app.id];
+      await showLinkCode(app);
+    } catch (error) { botErrors[app.id] = error.message; }
+    loadChatApps();
+  } }, input, button);
+  return [form, botErrors[app.id] ? el("p", { class: "note fail" }, botErrors[app.id]) : null];
+}
+
+async function showLinkCode(app) {
+  const { code, minutes } = await api(`/api/chat-apps/${app.id}/code`, { method: "POST" });
+  linkCodes[app.id] = { code, minutes, until: Date.now() + minutes * 60000, people: app.people.map((p) => p.linked_at).join() };
+}
 
 function chatAppRows(app) {
   const shown = linkCodes[app.id];
+  const bot = app.bot || `your ${app.name} bot`;
+  const here = app.id in CHAT_APP_STEPS;  // set up by pasting a token
   let text = app.people.length ? "On. Only the people below can use it." : "On, but it obeys nobody yet. Link your account to use it.";
   if (app.missing.length) text = "Not set up.";
-  else if (!app.running) text = "Could not start. Check the bot token, then restart agentd.";
-  else if (shown) text = `Send this code to your ${app.name} bot within ${shown.minutes} minutes. It works once, so do not share it.`;
+  else if (app.problem) text = app.problem;
+  else if (!app.running) text = "Could not start. Check the bot token.";
+  else if (shown) text = `Send this code to ${bot} within ${shown.minutes} minutes. It works once, so do not share it.`;
   const link = async () => {
-    try {
-      const { code, minutes } = await api(`/api/chat-apps/${app.id}/code`, { method: "POST" });
-      linkCodes[app.id] = { code, minutes, until: Date.now() + minutes * 60000, people: app.people.map((p) => p.linked_at).join() };
-      loadChatApps();
-    } catch (error) { $("chat-apps").append(el("p", { class: "note fail" }, error.message)); }
+    try { await showLinkCode(app); loadChatApps(); }
+    catch (error) { $("chat-apps").append(el("p", { class: "note fail" }, error.message)); }
   };
+  const disconnect = async () => {
+    try { await api(`/api/chat-apps/${app.id}/token`, { method: "DELETE" }); delete linkCodes[app.id]; delete botErrors[app.id]; } catch (error) { botErrors[app.id] = error.message; }
+    loadChatApps();
+  };
+  const usable = app.running && !app.problem;
   return [
     el("div", { class: "tool-row" },
-      el("div", { class: "label" }, app.name),
-      el("div", { class: "desc" }, text),
-      shown ? el("div", { class: "link-code" }, shown.code)
-        : app.running && el("button", { class: "btn small secondary", type: "button", onclick: link }, app.people.length ? "Link another account" : "Link my account"),
-      app.missing.length ? el("details", {}, el("summary", {}, "How to set it up"), (CHAT_APP_STEPS[app.id] || []).map((step) => el("div", { class: "step" }, step))) : null),
+      el("div", { class: "label" }, app.name, app.bot && el("code", {}, app.bot)),
+      el("div", { class: "desc" }, text, usable && app.url
+        ? [" ", el("a", { href: app.url, target: "_blank", rel: "noreferrer" }, app.id === "discord" ? "Invite it to your server" : "Open it")] : null),
+      app.missing.length ? null : el("div", { class: "row-buttons" },
+        shown && usable ? el("div", { class: "link-code" }, shown.code)
+          : usable && el("button", { class: "btn small secondary", type: "button", onclick: link }, app.people.length ? "Link another account" : "Link my account"),
+        here && deleteButton(disconnect, "Disconnect")),
+      here && (app.missing.length || !usable) ? el("div", { class: "bot-setup" },
+        el("details", {}, el("summary", {}, "How to get a token"), CHAT_APP_STEPS[app.id].map((step) => el("div", { class: "step" }, step))),
+        tokenForm(app)) : null),
     ...app.people.map((person) => el("div", { class: "tool-row person" },
       el("div", { class: "label" }, person.name || person.id, el("code", {}, person.id)),
       el("div", { class: "desc" }, `Linked ${when(person.linked_at)}`),
@@ -885,9 +925,9 @@ async function loadAutomations() {
   try {
     const { automations } = await api("/api/automations");
     if (!automations.length) {
-      return list.replaceChildren(el("p", { class: "empty-note" }, "No automations yet. Create one to have the agent work on a schedule."));
+      return list.replaceChildren(el("p", { class: "empty-note" }, "Nothing yet. Start with one of the ideas below, or tell agentd in the chat: “remind me at 6 to call home”."));
     }
-    const statusPill = { ok: ["done", "ok"], review: ["needs you", "warn"], failed: ["failed", "fail"], skipped: ["missed", "warn"] };
+    const statusPill = { ok: ["done", "ok"], quiet: ["nothing new", "ok"], review: ["needs you", "warn"], failed: ["failed", "fail"], skipped: ["missed", "warn"] };
     list.replaceChildren(...automations.map((a) => {
       const act = async (path, options) => {
         try { await api(path, options); await loadAutomations(); }
@@ -895,36 +935,145 @@ async function loadAutomations() {
       };
       const last = a.last_status ? statusPill[a.last_status] : null;
       return el("div", { class: "card" },
-        el("div", { class: "title" }, a.name, pill(a.mode === "team" ? "team of agents" : "one agent"),
-          pill(a.model ? a.model.split(":").slice(1).join(":") : "chat's model"),
+        el("div", { class: "title" }, a.name, a.reminder ? pill("reminder") : pill(a.mode === "team" ? "team of agents" : "one agent"),
+          a.model && pill(a.model.split(":").slice(1).join(":")),
+          a.notify === "news" ? pill(a.until_found ? "until it happens" : "only news") : null,
+          a.phone ? pill("phone") : null,
           a.access === "smart" ? pill("routine changes allowed") : null,
           a.running ? pill("running now", "warn") : null,
           el("label", { class: "switch" },
             el("input", { type: "checkbox", checked: a.enabled, onchange: (e) => act(`/api/automations/${a.id}`, { method: "PATCH", body: JSON.stringify({ enabled: e.target.checked }) }) }),
-            a.enabled ? "On" : "Paused")),
-        el("p", {}, a.task),
-        el("p", { class: "muted" }, a.schedule + (a.enabled && a.next_run_at ? ` · next run ${when(a.next_run_at)}` : "")),
+            a.enabled ? "On" : a.kind === "once" || a.until_found ? "Finished" : "Paused")),
+        a.reminder && a.task === a.name ? null : el("p", {}, a.task),
+        el("p", { class: "muted" }, a.schedule + (a.enabled && a.next_run_at && (a.kind !== "once" || a.tries) ? ` · next run ${when(a.next_run_at)}` : "")),
         a.last_run_at ? el("div", { class: "result" },
           el("div", {}, pill(last[0], last[1]), " last run " + when(a.last_run_at)), a.last_result || "") : null,
+        a.last_run_at ? pastRuns(a, statusPill) : null,
         el("div", { class: "actions" },
+          el("button", { class: "btn small secondary", type: "button", onclick: () => openAutomationForm(a) }, "Edit"),
           el("button", { class: "btn small secondary", disabled: a.running, onclick: () => act(`/api/automations/${a.id}/run`, { method: "POST" }) }, "Run now"),
           deleteButton(() => act(`/api/automations/${a.id}`, { method: "DELETE" }))));
     }));
-    // While something is running, keep the page fresh
-    if (automations.some((a) => a.running) && $("view-automations").classList.contains("active")) {
-      automationTimer = setTimeout(loadAutomations, 3000);
+    // Keep the page fresh: quickly while something runs, else now and then, as anything may start by itself
+    if ($("view-automations").classList.contains("active")) {
+      const armed = list.querySelector(".btn.danger:hover");  // do not redraw under a finger that is about to delete
+      automationTimer = setTimeout(loadAutomations, automations.some((a) => a.running) ? 3000 : armed ? 5000 : 15000);
     }
   } catch (error) { list.replaceChildren(el("p", { class: "empty-note" }, error.message)); }
 }
 
-$("automation-new").addEventListener("click", () => { $("automation-form").hidden = false; $("auto-name").focus(); });
-$("automation-cancel").addEventListener("click", () => { $("automation-form").hidden = true; });
-$("auto-kind").addEventListener("change", () => {
-  const daily = $("auto-kind").value === "daily";
-  $("auto-time-field").hidden = !daily;
-  $("auto-days-field").hidden = !daily;
-  $("auto-every-field").hidden = daily;
-});
+const openPast = new Set();  // whose earlier runs are unfolded: the list is drawn anew while something runs
+
+function pastRuns(a, pills) {
+  const box = el("div", {});
+  const fill = async () => {
+    try {
+      const { runs } = await api(`/api/automations/${a.id}/runs`);
+      box.replaceChildren(...(runs.length > 1 ? runs.slice(1).map((run) => el("div", { class: "past" }, pill(...(pills[run.status] || [run.status])), ` ${when(run.at)}\n`, run.result))
+        : [el("p", { class: "muted" }, "Only the run above so far.")]));
+    } catch (error) { box.replaceChildren(el("p", { class: "note fail" }, error.message)); }
+  };
+  const details = el("details", { open: openPast.has(a.id), ontoggle: () => {
+    if (!details.open) return openPast.delete(a.id);
+    openPast.add(a.id);
+    fill();
+  } }, el("summary", { class: "muted" }, "Earlier runs"), box);
+  return details;
+}
+
+// Ready to use: what people run agents for most, from their own reports (docs/what-people-want.md)
+const IDEAS = [
+  { name: "Remind me", about: "A nudge at one time. No AI, no cost.", reminder: true, kind: "once", task: "[Call home]" },
+  { name: "Morning briefing", about: "Weather and news in ten lines, every morning.", kind: "daily", daily_time: "08:00",
+    task: "Write my morning briefing in at most ten short lines: today's weather in [Delhi] with the chance of rain, the three most important news stories in [India], and one about [technology]. Give the source of each story." },
+  { name: "Price watch", about: "Tells you when it gets cheap enough, then stops.", kind: "interval", every_minutes: 360, notify: "once",
+    task: "Look up the current price of [product name or link]. Tell me only when it is below [₹1,000], with the price, the shop and the link." },
+  { name: "Tell me when it happens", about: "Tickets, results, a release, a job post.", kind: "interval", every_minutes: 180, notify: "once",
+    task: "Check whether [the result of ... is out], best at [web address]. Tell me only when it really is, with the link." },
+  { name: "Follow a topic", about: "Only new things, once a day.", kind: "daily", daily_time: "18:00", notify: "news",
+    task: "Look for news from the last 24 hours about [topic]. Tell me at most five things that matter, one line each with a link." },
+  { name: "New downloads", about: "Says what each new file is.", kind: "folder", watch: "Downloads",
+    task: "Look at each new file and tell me in one line what it is and what I should do with it, if anything. Say so if it looks unsafe. Do not open programs." },
+  { name: "Bills into a sheet", about: "Every bill you download goes into one Excel file.", kind: "folder", watch: "Downloads", access: "smart",
+    task: "If a new file is a bill, invoice or receipt, add one row to Documents/expenses.xlsx with the date, the shop, the amount and the file name. Create the sheet with those headings if it is not there. Ignore every other file. Never change or delete the bill itself." },
+  { name: "Start of the day", about: "Where you left off, when agentd starts.", kind: "start",
+    task: "Look at which files in my Documents, Desktop and Downloads folders I changed last. Tell me in three lines what I was working on and what might still be open." },
+  { name: "Weekly PC check-up", about: "Disk, memory and what fills them. Deletes nothing.", kind: "daily", daily_time: "11:00", weekdays: [6], access: "smart",
+    task: "Check this computer without changing or deleting anything: free disk space, the five biggest folders in my user folder, and the five programs using the most memory. Tell me in simple words what I could do about it." },
+  { name: "Drink water", about: "Every two hours. No AI, no cost.", reminder: true, kind: "interval", every_minutes: 120, task: "Drink a glass of water and stand up for a minute." },
+];
+
+let editing = null;  // the id of the automation being changed
+
+function showAutomationFields() {
+  const kind = $("auto-kind").value, reminder = $("auto-what").value === "reminder";
+  $("auto-at-field").hidden = kind !== "once";
+  $("auto-time-field").hidden = $("auto-days-field").hidden = kind !== "daily";
+  $("auto-every-field").hidden = kind !== "interval";
+  $("auto-watch-field").hidden = kind !== "folder" && kind !== "app";
+  $("auto-watch-label").textContent = kind === "app" ? "App" : "Folder";
+  $("auto-watch").placeholder = kind === "app" ? "Spotify" : "Downloads";
+  $("auto-notify-field").hidden = $("auto-access-field").hidden = $("auto-more").hidden = reminder;
+  $("auto-task-label").textContent = reminder ? "What should it say?" : "What should the agent do?";
+}
+
+async function openAutomationForm(a = null, idea = false) {
+  const s = a || {};
+  editing = a && !idea ? a.id : null;
+  $("automation-form").reset();
+  note("automation-error");
+  $("automation-title").textContent = editing ? "Change this automation" : "New automation";
+  $("automation-save").textContent = editing ? "Save" : "Create";
+  $("auto-what").value = s.reminder ? "reminder" : "task";
+  $("auto-kind").value = s.kind === "event" ? s.event : s.kind || "daily";
+  const soon = new Date(Date.now() + 3600000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  $("auto-at").value = s.at ? s.at.slice(0, 16) : soon;
+  $("auto-time").value = s.daily_time || "09:00";
+  for (const [id, value] of [["auto-every", String(s.every_minutes || 60)], ["auto-days", (s.weekdays || []).join(",")]]) {  // one made in the chat may have another
+    if (![...$(id).options].some((o) => o.value === value)) $(id).append(el("option", { value }, id === "auto-every" ? `${value} minutes` : s.schedule || value));
+    $(id).value = value;
+  }
+  $("auto-watch").value = s.watch || "";
+  $("auto-name").value = s.name || "";
+  $("auto-task").value = s.task || "";
+  $("auto-notify").value = s.until_found ? "once" : s.notify || "always";
+  $("auto-access").value = s.access || "ask";
+  $("auto-phone").checked = Boolean(s.phone);
+  $("auto-mode").value = s.mode || "single";
+  $("auto-effort").value = s.effort || "";
+  $("auto-model-field").hidden = true;
+  $("auto-model").replaceChildren();
+  if (s.model) {
+    const [provider, ...rest] = s.model.split(":");
+    if ([...$("auto-provider").options].some((o) => o.value === provider)) {
+      $("auto-provider").value = provider;
+      $("auto-model").replaceChildren(el("option", { value: rest.join(":") }, rest.join(":")));
+      $("auto-model-field").hidden = false;
+    }
+  }
+  showAutomationFields();
+  $("automation-form").hidden = false;
+  $("automation-form").scrollIntoView({ block: "nearest" });
+  const blank = $("auto-task").value.match(/\[[^\]]*\]/);
+  if (blank) { $("auto-task").focus(); $("auto-task").setSelectionRange(blank.index, blank.index + blank[0].length); }
+  else $("auto-name").focus();
+  try {
+    const { apps } = await api("/api/chat-apps");
+    const linked = apps.some((app) => app.running && app.people.length);
+    $("auto-phone").disabled = !linked && !s.phone;
+    $("auto-phone-note").textContent = linked ? "" : "(first connect a bot under Tools)";
+  } catch { /* the box just stays as it is */ }
+}
+
+function closeAutomationForm() { editing = null; $("automation-form").hidden = true; note("automation-error"); }
+
+$("automation-ideas").replaceChildren(...IDEAS.map((idea) => el("button", { class: "idea", type: "button",
+  onclick: () => openAutomationForm({ ...idea, ...(["folder", "app", "start"].includes(idea.kind) ? { kind: "event", event: idea.kind } : {}), until_found: idea.notify === "once" }, true) },
+  el("b", {}, idea.name), el("span", {}, idea.about))));
+$("automation-new").addEventListener("click", () => openAutomationForm());
+$("automation-cancel").addEventListener("click", closeAutomationForm);
+$("auto-kind").addEventListener("change", showAutomationFields);
+$("auto-what").addEventListener("change", showAutomationFields);
 $("auto-provider").addEventListener("change", async () => {
   const provider = $("auto-provider").value;
   $("auto-model-field").hidden = true;
@@ -938,20 +1087,21 @@ $("auto-provider").addEventListener("change", async () => {
 $("automation-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const provider = $("auto-provider").value;
+    const provider = $("auto-provider").value, kind = $("auto-kind").value, happens = ["folder", "app", "start"].includes(kind);
     if (provider && !$("auto-model").value) throw new Error("Choose a model for " + CHAT_PROVIDERS[provider] + ", or pick \"Same as the chat\".");
-    await api("/api/automations", { method: "POST", body: JSON.stringify({
-      name: $("auto-name").value, task: $("auto-task").value, mode: $("auto-mode").value, kind: $("auto-kind").value,
+    const blank = $("auto-task").value.match(/\[[^\]]*\]/);
+    if (blank && IDEAS.some((idea) => idea.task.includes(blank[0]))) throw new Error(`Write your own words in place of ${blank[0]}.`);
+    await api("/api/automations" + (editing ? `/${editing}` : ""), { method: editing ? "PUT" : "POST", body: JSON.stringify({
+      name: $("auto-name").value, task: $("auto-task").value, reminder: $("auto-what").value === "reminder",
+      kind: happens ? "event" : kind, event: happens ? kind : "", watch: kind === "folder" || kind === "app" ? $("auto-watch").value || (kind === "folder" ? "Downloads" : "") : "",
+      at: kind === "once" ? $("auto-at").value : "",
       every_minutes: Number($("auto-every").value), daily_time: $("auto-time").value || "09:00",
       weekdays: $("auto-days").value ? $("auto-days").value.split(",").map(Number) : [],
-      effort: $("auto-effort").value,
-      access: $("auto-access").value,
+      notify: $("auto-notify").value === "once" ? "news" : $("auto-notify").value, until_found: $("auto-notify").value === "once",
+      phone: $("auto-phone").checked, mode: $("auto-mode").value, effort: $("auto-effort").value, access: $("auto-access").value,
       model: provider ? provider + ":" + $("auto-model").value : "",
     }) });
-    $("automation-form").reset();
-    $("auto-time-field").hidden = false; $("auto-every-field").hidden = true; $("auto-model-field").hidden = true;
-    $("automation-form").hidden = true;
-    note("automation-error");
+    closeAutomationForm();
     loadAutomations();
   } catch (error) { note("automation-error", "fail", error.message); }
 });

@@ -94,14 +94,29 @@ class TelegramChannel(MessagingChannel):
                     },
                 )
                 data = response.json()
+                if not data.get("ok"):  # refused at once: without a pause this would ask Telegram without end
+                    self.problem = self._why_refused(int(data.get("error_code") or 0))
+                    logger.warning(f"Telegram refuses the bot: {data.get('error_code')}")
+                    wait = (data.get("parameters") or {}).get("retry_after")
+                    await asyncio.sleep(min(float(wait or 30), 300))
+                    continue
+                self.problem = ""
                 for update in data.get("result", []):
                     self._offset = update["update_id"] + 1
                     await self._handle_update(update)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning(f"Telegram poll error: {exc}")
+                logger.warning(f"Telegram poll error: {type(exc).__name__}")  # its text could hold the token
                 await asyncio.sleep(3)
+
+    @staticmethod
+    def _why_refused(code: int) -> str:
+        if code in (401, 404):
+            return "Telegram no longer accepts this bot's token. Paste a new one from @BotFather."
+        if code == 409:
+            return "This bot is also running in another program. Close that one, or make a new bot for agentd."
+        return "Telegram is not answering this bot right now. agentd keeps trying."
 
     async def _handle_update(self, update: Dict[str, Any]) -> None:
         message = update.get("message")
@@ -196,4 +211,4 @@ class TelegramChannel(MessagingChannel):
         try:
             await self._client.post(API_URL.format(token=self.token, method="sendMessage"), json=payload)
         except Exception as exc:
-            logger.warning(f"Telegram send failed: {exc}")
+            logger.warning(f"Telegram send failed: {type(exc).__name__}")

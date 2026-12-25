@@ -12,7 +12,7 @@
  *   2. AGENTD_PYTHON, else `python` / `python3`, running `-m agentd`
  */
 
-const { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, session, shell, dialog, Tray } = require("electron");
+const { app, BrowserWindow, globalShortcut, ipcMain, Menu, Notification, screen, session, shell, dialog, Tray } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -166,6 +166,41 @@ function openMain() {
   mainWindow.show();
   mainWindow.focus();
 }
+
+// ------------------------------------------------------------------- notices
+// What automations and reminders have to tell. Each is shown once, also while the window is closed.
+
+const shownNotices = new Set();  // kept until clicked or closed: otherwise a click could go nowhere
+function showNotice({ title, body }) {
+  if (!Notification.isSupported()) return false;
+  const notice = new Notification({ title, body: body.replace(/[*#`]/g, "").trim().slice(0, 240), icon: path.join(__dirname, "tray.png"),
+    timeoutType: title.startsWith("Reminder") ? "never" : "default" });
+  const forget = () => shownNotices.delete(notice);
+  notice.on("click", () => {
+    forget();
+    openMain();
+    if (mainWindow) mainWindow.webContents.executeJavaScript('location.hash = "automations"').catch(() => {});
+  });
+  notice.on("close", forget);
+  shownNotices.add(notice);
+  if (shownNotices.size > 30) shownNotices.delete(shownNotices.values().next().value);
+  notice.show();
+  return true;
+}
+
+function watchNotices(origin, token) {
+  let asking = false;
+  setInterval(async () => {
+    if (asking || quitting) return;
+    asking = true;
+    try {
+      const reply = await fetch(`${origin}/api/notices/take`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
+      if (reply.ok) for (const notice of (await reply.json()).notices) { showNotice(notice); noticeCount += 1; }
+    } catch { /* the runtime is busy or restarting: the notices wait there */ }
+    asking = false;
+  }, 3000);
+}
+let noticeCount = 0;
 
 function createTray() {
   tray = new Tray(path.join(__dirname, "tray.png"));
@@ -367,10 +402,19 @@ async function boot() {
   if (!SMOKE && !globalShortcut.register(BAR_SHORTCUT, toggleBar)) console.error(`Another app already uses ${BAR_SHORTCUT}.`);
 
   if (!SMOKE && readSettings().handsFree) { handsFree.on = isWindows; startWake(); }
+  if (!SMOKE || E2E) watchNotices(origin, token);
   if (!SMOKE || E2E) createTray();  // only once everything works: before that, closing the window quits
 
   if (E2E) await e2e(mainWindow);
   else if (SMOKE) await smoke(mainWindow, origin, token);
+}
+
+// "Remind me in 5 seconds": set without an AI, and it reaches Windows' notifications
+async function reminderCheck(window) {
+  const before = noticeCount;
+  const answer = await window.webContents.executeJavaScript(`api("/api/submit", { method: "POST", body: JSON.stringify({ task: "remind me in 6 seconds to stretch" }) }).then((r) => r.final_answer)`);
+  for (let i = 0; i < 60 && noticeCount === before; i += 1) await new Promise((r) => setTimeout(r, 500));
+  return { ok: /Stretch/.test(answer) && noticeCount > before && Notification.isSupported(), answer };
 }
 
 async function e2e(window) {
@@ -395,6 +439,7 @@ async function e2e(window) {
     const [first, second] = ["e2e-first.txt", "e2e-second.txt"].map((name) => fs.existsSync(path.join(e2eDir, name)));
     Object.assign(report.changeOfMind, { ok: report.changeOfMind.ok && !first && second, onDisk: { first, second } });
   }
+  report.reminder = await reminderCheck(window);
   report.bar = await barCheck();
   if (process.env.AGENTD_E2E_WAKE) report.wake = await wakeCheck();
   // Closing the window hides it, and the tray brings it back
@@ -580,6 +625,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", () => {
     openMain();
   });
+  if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "dev.agentd.desktop" : process.execPath);  // whose notifications they are
   app.whenReady().then(boot).catch((error) => {
     dialog.showErrorBox("agentd could not start", String(error && error.message || error));
     app.exit(1);

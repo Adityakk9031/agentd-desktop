@@ -94,30 +94,31 @@
     <section id="view-automations" class="view">
       <div class="page">
         <header class="page-head">
-          <div><h2>Automations</h2><p class="muted">Tasks the agent runs for you on a schedule, even when you are not looking.</p></div>
+          <div><h2>Automations</h2><p class="muted">What agentd does by itself while it is running: at a time, again and again, or when something happens. It tells you with a notification, and on your phone if you want.</p></div>
           <button id="automation-new" class="btn" type="button">New automation</button>
         </header>
         <form id="automation-form" class="card form" hidden>
-          <div class="title">New automation</div>
+          <div id="automation-title" class="title">New automation</div>
           <div class="fields one">
-            <label>Name
-              <input id="auto-name" type="text" placeholder="e.g. Morning news digest" maxlength="80" required>
-            </label>
-            <label>What should the agent do?
-              <textarea id="auto-task" rows="3" placeholder="e.g. Find today's top AI news and summarise it in five lines" required></textarea>
-            </label>
             <div class="row">
-              <label>Who does it
-                <select id="auto-mode">
-                  <option value="single">One agent</option>
-                  <option value="team">Team of agents</option>
+              <label>What
+                <select id="auto-what">
+                  <option value="task">Do a task</option>
+                  <option value="reminder">Remind me (no AI, no cost)</option>
                 </select>
               </label>
-              <label>How often
+              <label>When
                 <select id="auto-kind">
-                  <option value="daily">Every day at a time</option>
+                  <option value="once">Once, at a date and time</option>
+                  <option value="daily" selected>Every day at a time</option>
                   <option value="interval">Every few minutes or hours</option>
+                  <option value="folder">When a file arrives in a folder</option>
+                  <option value="app">When I open an app</option>
+                  <option value="start">When agentd starts</option>
                 </select>
+              </label>
+              <label id="auto-at-field" hidden>Date and time
+                <input id="auto-at" type="datetime-local">
               </label>
               <label id="auto-time-field">Time
                 <input id="auto-time" type="time" value="09:00">
@@ -127,6 +128,13 @@
                   <option value="">Every day</option>
                   <option value="0,1,2,3,4">Weekdays (Mon to Fri)</option>
                   <option value="5,6">Weekends</option>
+                  <option value="0">Mondays</option>
+                  <option value="1">Tuesdays</option>
+                  <option value="2">Wednesdays</option>
+                  <option value="3">Thursdays</option>
+                  <option value="4">Fridays</option>
+                  <option value="5">Saturdays</option>
+                  <option value="6">Sundays</option>
                 </select>
               </label>
               <label id="auto-every-field" hidden>Repeat every
@@ -134,50 +142,81 @@
                   <option value="15">15 minutes</option>
                   <option value="30">30 minutes</option>
                   <option value="60" selected>1 hour</option>
+                  <option value="120">2 hours</option>
                   <option value="180">3 hours</option>
                   <option value="360">6 hours</option>
                   <option value="720">12 hours</option>
                 </select>
               </label>
-            </div>
-            <div class="row">
-              <label>Which AI
-                <select id="auto-provider">
-                  <option value="">Same as the chat</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="google_genai">Google</option>
-                  <option value="anthropic">Claude</option>
-                  <option value="xai">Grok</option>
-                </select>
-              </label>
-              <label>Effort
-                <select id="auto-effort">
-                  <option value="">Default</option>
-                  <option value="low">Low (faster, cheaper)</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High (best for hard tasks)</option>
-                </select>
-              </label>
-              <label id="auto-model-field" hidden>Model
-                <select id="auto-model"></select>
+              <label id="auto-watch-field" hidden><span id="auto-watch-label">Folder</span>
+                <input id="auto-watch" type="text" placeholder="Downloads" spellcheck="false">
               </label>
             </div>
+            <label>Name
+              <input id="auto-name" type="text" placeholder="e.g. Morning news digest" maxlength="80" required>
+            </label>
+            <label><span id="auto-task-label">What should the agent do?</span>
+              <textarea id="auto-task" rows="3" placeholder="e.g. Find today's top AI news and summarise it in five lines" required></textarea>
+            </label>
             <div class="row">
-              <label>When it wants to change something
+              <label id="auto-notify-field">Tell me
+                <select id="auto-notify">
+                  <option value="always">Every time</option>
+                  <option value="news">Only when there is something new</option>
+                  <option value="once">Only when it happens, then stop</option>
+                  <option value="never">Never (I look here)</option>
+                </select>
+              </label>
+              <label id="auto-access-field">When it wants to change something
                 <select id="auto-access">
                   <option value="ask">Don't change anything (report only)</option>
                   <option value="smart">Allow routine changes (an AI check approves them)</option>
                 </select>
               </label>
             </div>
+            <label class="check"><input id="auto-phone" type="checkbox"> Also send it to my phone <span id="auto-phone-note" class="muted"></span></label>
+            <details id="auto-more">
+              <summary>Which AI does it</summary>
+              <div class="row">
+                <label>Who does it
+                  <select id="auto-mode">
+                    <option value="single">One agent</option>
+                    <option value="team">Team of agents</option>
+                  </select>
+                </label>
+                <label>Which AI
+                  <select id="auto-provider">
+                    <option value="">Same as the chat</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="google_genai">Google</option>
+                    <option value="anthropic">Claude</option>
+                    <option value="xai">Grok</option>
+                  </select>
+                </label>
+                <label id="auto-model-field" hidden>Model
+                  <select id="auto-model"></select>
+                </label>
+                <label>Effort
+                  <select id="auto-effort">
+                    <option value="">Default</option>
+                    <option value="low">Low (faster, cheaper)</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High (best for hard tasks)</option>
+                  </select>
+                </label>
+              </div>
+            </details>
           </div>
           <div class="actions">
-            <button class="btn" type="submit">Create</button>
+            <button id="automation-save" class="btn" type="submit">Create</button>
             <button id="automation-cancel" class="btn secondary" type="button">Cancel</button>
             <span id="automation-error" class="note"></span>
           </div>
         </form>
         <div id="automations" class="list inner"></div>
+        <h3 class="part">Ready to use</h3>
+        <p class="muted">Choose one, change what is in [brackets], and create it.</p>
+        <div id="automation-ideas" class="ideas"></div>
       </div>
     </section>
 

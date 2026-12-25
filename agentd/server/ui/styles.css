@@ -212,7 +212,11 @@ dialog .note { margin: 8px 0 0; }
 .tool-row .desc { grid-column: 1; color: var(--muted); font-size: 13.5px; }
 .row-buttons { display: flex; gap: 8px; }
 .tool-row > .btn, .row-buttons, .link-code { grid-row: 1 / span 2; grid-column: 2; }
+.row-buttons { align-items: center; }
 .tool-row.person { padding-left: 36px; }
+.bot-setup { grid-column: 1 / -1; margin-top: 8px; }
+.token-form { display: flex; gap: 8px; margin-top: 8px; }
+.token-form input { flex: 1; }
 .link-code { font: 650 22px ui-monospace, "Cascadia Code", Consolas, monospace; letter-spacing: 2px; user-select: all; }
 
 /* -------------------------------------------------- live actions, questions */
@@ -299,3 +303,13 @@ dialog label.check input { width: auto; }
 #voice-dialog .fields { grid-template-columns: minmax(0, 1fr); }  /* long choices must not widen the window */
 #voice-dialog .fields > * { min-width: 0; }
 #voice-dialog select { width: 100%; max-width: 100%; }
+
+/* -------------------------------------------------------------- automations */
+.ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; margin-top: 12px; }
+.idea { display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; text-align: left; background: var(--panel, var(--bg)); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer; }
+.idea:hover { background: var(--hover); }
+.idea b { display: block; font-weight: 600; }
+.idea span { color: var(--muted); font-size: 13px; }
+label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+label.check input { flex: none; }
+.past { border-top: 1px solid var(--border); padding: 7px 0; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
