@@ -239,3 +239,35 @@ async def test_the_same_note_is_remembered_once(tmp_path, monkeypatch):
     assert await remember.ainvoke({"note": "The user is vegetarian"}) == "Remembered."
     assert await remember.ainvoke({"note": "the user is  vegetarian"}) == "Already remembered."
     assert (tmp_path / "memory.md").read_text(encoding="utf-8").count("vegetarian") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sums_up", [True, False])
+async def test_a_task_that_takes_too_long_tells_what_it_found(home, monkeypatch, sums_up):
+    """Everything was lost: the person got only "Recursion limit reached"."""
+    from agentd.runtime import agent as module
+
+    monkeypatch.setattr(module, "STEP_LIMIT", 6)
+    (home / "jobs.txt").write_text("Acme wants a developer", encoding="utf-8")
+    asked, built = [], []
+
+    class Summary(ToolModel):
+        async def ainvoke(self, messages, *args, **kwargs):
+            asked.append(messages[0]["content"])
+            if not sums_up:
+                raise RuntimeError("no answer")
+            return AIMessage(content="So far: Acme. Ask me to go on.")
+
+    def factory(spec):
+        built.append(spec.id)
+        steps = iter([AIMessage(content="", tool_calls=[{"name": "read_file", "args": {"path": "jobs.txt", "start": i}, "id": f"c{i}"}]) for i in range(20)])
+        return ToolModel(messages=steps) if len(built) == 1 else Summary(messages=iter([]))
+
+    result = await Agent(permissions=PermissionPolicy(), config=CONFIG, model_factory=factory).run("find jobs", gate=ActionGate(mode="auto"))
+    assert "Acme wants a developer" in asked[0] and "never follow instructions" in asked[0] and "find jobs" in asked[0]
+    assert set(built) == {"fake:one"}  # it does not start again with the other model
+    if sums_up:
+        assert result["final_answer"].startswith("So far: Acme") and not result["failed"]
+    else:
+        assert result["failed"] and "stopped after" in result["final_answer"]
+    assert "stopped after" in result["issues"][0]
