@@ -216,6 +216,38 @@ def test_it_says_what_really_happened(monkeypatch, action, windows_says, answer)
     assert media.control(action) == answer
 
 
+@pytest.mark.parametrize("which, windows_says, answer", [
+    ("next", [("True", "Spotify.exe|Raabta")], "Now: Raabta."), ("previous", [("True", "Spotify.exe|Tum Hi Ho | Live")], "Now: Tum Hi Ho | Live."),
+    ("previous", [("Same", "Spotify.exe|Kesariya")], "Spotify started Kesariya again; there is no previous song."),
+    ("next", [("False", "MSEdge|A film")], "Edge has no next song now."), ("next", [], "Nothing is playing.")])
+def test_changing_the_song_says_what_plays_then(monkeypatch, which, windows_says, answer):
+    from agentd.computer import media
+
+    monkeypatch.setattr(media.sys, "platform", "win32")
+    monkeypatch.setattr(media, "_ask_windows", lambda wanted: windows_says)
+    assert media.skip(which) == answer
+
+
+@pytest.mark.parametrize("said, meant", [
+    ("next song", "next track"), ("Play the next song.", "next track"), ("skip this song", "next track"), ("agla gaana chalao", "next track"),
+    ("Go back to the previous song", "previous track"), ("previous track", "previous track"), ("पिछला गाना", "previous track")])
+def test_the_ways_to_say_next_and_previous(said, meant):
+    from agentd.computer.instant import match
+
+    assert (match(said).kind, match(said).value) == ("media", meant)
+
+
+def test_a_window_named_after_its_song_is_found_by_its_program(monkeypatch):
+    from types import SimpleNamespace as Window
+
+    from agentd.computer import desktop
+
+    song, note = Window(Name="Pritam - Raabta", exe="spotify.exe"), Window(Name="List - Notepad", exe="notepad.exe")
+    monkeypatch.setattr(desktop, "_top_windows", lambda: [note, song])
+    monkeypatch.setattr(desktop, "_process_name", lambda window: window.exe)
+    assert desktop._called("Spotify") == [song] and desktop._called("notepad") == [note] and desktop._called("Discord") == []
+
+
 @pytest.mark.parametrize("heard, meant", [
     ("Open Spotty Pie.", "open spotify"), ("Hey agent D, open your tube.", "open youtube"), ("Open, Notepad.", "open notepad"), ("Open note bad", "open notepad"),
     ("Open down those", "open downloads"), ("open what sap", "open whatsapp"), ("Next step.", "next tab"), ("Scrawl done", "scroll down"), ("Valium up!", "volume up"),
@@ -267,3 +299,42 @@ def test_short_hindi_commands_act_at_once(monkeypatch, said, does):
         assert found is None or found.kind == "app" and found.value == "दरवाज़ा"  # not an app: the agent gets it
     else:
         assert found and found.kind == does[0] and (does[1] is None or found.value.lower() == does[1])
+
+
+@pytest.mark.parametrize("title, kind, exe, shown", [
+    ("Pritam - Raabta", "Chrome_WidgetWin_1", "spotify.exe", "Pritam - Raabta (Spotify)"), ("Spotify Free", "Chrome_WidgetWin_1", "spotify.exe", "Spotify Free"),
+    ("Inbox - Personal - Microsoft\u200b Edge", "Chrome_WidgetWin_1", "msedge.exe", "Inbox - Personal - Microsoft\u200b Edge"),
+    ("list - Notepad", "Notepad", "notepad.exe", "list - Notepad")])
+def test_a_question_names_the_app(monkeypatch, title, kind, exe, shown):
+    from types import SimpleNamespace as Window
+
+    from agentd.computer import desktop
+
+    monkeypatch.setattr(desktop, "_process_name", lambda window: exe)
+    assert desktop._shown_name(Window(Name=title, ClassName=kind)) == shown
+
+
+@pytest.mark.parametrize("said, song", [
+    ("Play Kesariya on Spotify", "Kesariya"), ("play Tum Hi Ho by Arijit Singh on Spotify.", "Tum Hi Ho by Arijit Singh"), ("Spotify par Kesariya chalao", "Kesariya"),
+    ("स्पॉटिफाई पर केसरिया चलाओ", "केसरिया"), ("play my playlist on Spotify", None), ("play Kesariya on Spotify and then like it", None), ("play Kesariya", None)])
+def test_a_song_by_name_starts_at_once(said, song):
+    from agentd.computer.instant import match
+
+    found = match(said)
+    assert (found.value if found and found.kind == "song" else None) == song
+
+
+def test_the_first_result_is_played_and_never_an_earlier_search():
+    from agentd.computer.instant import _first_play
+
+    page = ('- button "Play" [ref=d42]\n- item "Search for Kesariya | Spotify" [ref=d52]\n- link "Songs" [ref=d57]\n- checkbox "Songs" [ref=d58]\n'
+            '- link "Kesariya" [ref=d77]\n- link "Pritam" [ref=d78]\n- button "Play" [ref=d81]\n- button "Play Chaleya" [ref=d82]')
+    assert _first_play(page, "Kesariya") == "d81"
+    assert _first_play(page, "Raabta") == "" and _first_play(page.replace('- button "Play" [ref=d81]\n', ""), "Kesariya") == ""
+
+
+@pytest.mark.parametrize("args, shown", [({"action": "play_song", "song": "Raabta"}, "Music: playing Raabta"), ({"action": "next"}, "Music: next song"), ({}, "Music: looking what plays")])
+def test_the_agents_music_steps_read_well(args, shown):
+    from agentd.runtime.agent import _summarise_call as describe
+
+    assert describe("desktop_music", args) == shown

@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote, quote_plus, urlparse
 
 from agentd.computer import apps, desktop, sounds
 from agentd.computer.safety import Blocked
@@ -28,7 +28,7 @@ from agentd.computer.safety import Blocked
 
 @dataclass(frozen=True)
 class Instant:
-    kind: str       # app | site | search | folder | scroll | keys | type | media | window | switch | close | tab | screenshot
+    kind: str       # app | site | search | folder | scroll | keys | type | media | window | switch | close | tab | screenshot | playing | song
     value: str
     amount: int = 0
 
@@ -73,7 +73,10 @@ MEDIA = {
     r"(?:turn (?:the )?)?volume up|louder|(?:turn it|sound) up|a+wa+[zj] (?:badha|barha)o|आवा[जज़]़? (?:बढ़ाओ|बढ़ाओ|बढाओ|तेज़? करो)": ("volume up", 0xAF, 4),
     r"(?:turn (?:the )?)?volume down|quieter|(?:turn it|sound) down|a+wa+[zj] kam karo|आवा[जज़]़? (?:कम|धीमी) करो": ("volume down", 0xAE, 4),
     r"(?:un)?mute?(?: the (?:sound|volume))?": ("mute", 0xAD, 1),
-    r"next (?:song|track)": ("next track", 0xB0, 1), r"previous (?:song|track)": ("previous track", 0xB1, 1),
+    r"(?:(?:play|go to) )?(?:the )?next (?:song|track)|skip(?: (?:this|the))? (?:song|track)|agla (?:gaana|gana)(?: (?:chalao|bajao))?|अगला गाना(?: (?:चलाओ|बजाओ))?":
+        ("next track", 0xB0, 1),
+    r"(?:(?:play|go (?:back )?to) )?(?:the )?previous (?:song|track)|(?:pichla|pichhla) (?:gaana|gana)(?: (?:chalao|bajao))?|पिछला गाना(?: (?:चलाओ|बजाओ))?":
+        ("previous track", 0xB1, 1),
 }
 WINDOW = {
     r"minimi[sz]e(?: (?:this|that|the|it)(?: window)?)?": "minimise", r"maximi[sz]e(?: (?:this|that|the|it)(?: window)?)?": "maximise",
@@ -159,7 +162,7 @@ def match(text: str, in_front: bool = True) -> Optional[Instant]:
     if _MORE.search(low):
         return None
 
-    found = _playing(low) or _open(plain) or _close(plain) or _scroll(low) or _fixed(low)
+    found = _playing(low) or _song(plain) or _open(plain) or _close(plain) or _scroll(low) or _fixed(low)
     return found if found and (in_front or found.kind not in IN_FRONT) else None
 
 
@@ -243,6 +246,39 @@ def _playing(low: str) -> Optional[Instant]:
     return Instant("playing", "play") if PLAY.fullmatch(low) else None
 
 
+def _song(plain: str) -> Optional[Instant]:
+    """"Play Kesariya on Spotify". Without "on Spotify", or for "my playlist" and the like, the agent finds out what is meant."""
+    m = re.fullmatch(r"play (.+) (?:on|in) spotify", plain, re.I) or re.fullmatch(r"spotify (?:par|pe|me|mein) (.+?) (?:chalao|bajao|play karo|laga do)", plain, re.I) \
+        or re.fullmatch(r"(?:स्पॉटिफाई|स्पॉटीफाई|स्पोटिफाई) (?:पर|पे|में) (.+?) (?:चलाओ|बजाओ|लगाओ|चला दो)", plain)
+    if not m or re.match(r"(my|some|something|any|a|an|this|that|it|next|previous|liked|music|songs?)\b", m[1], re.I):
+        return None
+    return Instant("song", re.sub(r"^the song ", "", m[1], flags=re.I).strip())
+
+
+def _start_song(name: str) -> bool:
+    """Search in the Spotify app and press Play beside the first result, which also fills the queue. False when that is not on the screen."""
+    os.startfile("spotify:search:" + quote(name))  # noqa: S606 - the installed app's own address
+    until = time.monotonic() + 12
+    while time.monotonic() < until:
+        time.sleep(0.6)
+        windows = desktop._called("Spotify")
+        if len(windows) != 1:
+            continue
+        desktop.worker().window = windows[0]
+        ref = _first_play(desktop._snapshot(), name)
+        if ref:
+            desktop.worker().refs[ref].GetInvokePattern().Invoke()
+            return True
+    return False
+
+
+def _first_play(page: str, name: str) -> str:
+    """The Play button of the first result; "" while the page still shows an earlier search."""
+    _, found, results = page.partition(f'"Search for {name} | Spotify"')
+    first = re.search(r'link "[^\n]+\n(?:- (?!button)[^\n]*\n)*- button "Play" \[ref=(d\d+)\]', results) if found else None
+    return first[1] if first else ""
+
+
 def _fixed(low: str) -> Optional[Instant]:
     if re.fullmatch(r"(?:take|save)(?: a)? screenshot|screenshot(?: lo)?", low):
         return Instant("screenshot", "")
@@ -278,9 +314,8 @@ def _front():
 
 
 def _named(title: str) -> list:
-    """Open windows with these words in their title, never agentd's own."""
-    return [w for w in desktop._top_windows() if title.casefold() in (w.Name or "").casefold()
-            and not desktop.OWN_TITLES.search(w.Name or "")]
+    """Open windows with this title or of this program, never agentd's own."""
+    return desktop._called(title)
 
 
 def _do(command: Instant) -> str:
@@ -354,6 +389,8 @@ def _possible(command: Instant) -> bool:
     """Whether this can be done exactly here; if not, the agent gets the request."""
     if command.kind == "app":
         return apps.find(command.value) is not None
+    if command.kind == "song":
+        return apps.find("spotify") is not None
     if command.kind == "switch" or (command.kind == "close" and command.value):
         return len(_named(command.value)) == 1
     if command.kind == "site":
@@ -361,6 +398,21 @@ def _possible(command: Instant) -> bool:
 
         return check(command.value) is None
     return True
+
+
+async def play_song(name: str) -> str:
+    """Start this song in the Spotify app and say what plays then; "" when that is not possible here."""
+    from agentd.computer import media
+
+    worker = desktop.worker()
+    if apps.find("spotify") is None or not await worker.run(_start_song, name):
+        return ""
+    for _ in range(4):
+        await asyncio.sleep(0.8)
+        song = await asyncio.to_thread(media.playing_in, "spotify")
+        if song:
+            return f"Playing {song} in Spotify."
+    return "I pressed Play in Spotify, but it is not playing yet."
 
 
 async def run(text: str, in_front: bool = True) -> Optional[Dict[str, Any]]:
@@ -385,10 +437,14 @@ async def run(text: str, in_front: bool = True) -> Optional[Dict[str, Any]]:
             await asyncio.to_thread(os.startfile, target)  # noqa: S606 - the user's own browser or file explorer
             answer = (f"Opened {command.value.capitalize()}." if command.kind == "folder"
                       else f"{'Searched' if command.kind == 'search' else 'Opened'} {urlparse(target).hostname}.")
-        elif command.kind == "playing":
+        elif command.kind == "song":
+            answer = await play_song(command.value)
+            if not answer:
+                return None
+        elif command.kind == "playing" or command.value in ("next track", "previous track"):
             from agentd.computer import media
 
-            answer = await asyncio.to_thread(media.control, command.value)
+            answer = await asyncio.to_thread(media.control if command.kind == "playing" else media.skip, command.value.split()[0])
         else:
             answer = await worker.run(_do, command)
         ok = True
