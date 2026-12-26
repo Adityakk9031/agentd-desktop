@@ -176,6 +176,9 @@ def _claude_middleware() -> list:
 
     class ClaudeClearsOldResults(AgentMiddleware):
         async def awrap_model_call(self, request, handler):
+            maker = type(request.model).__module__.split(".")[0]
+            if maker.startswith("langchain_") and maker not in ("langchain_anthropic", "langchain_core"):
+                return await handler(request)  # another provider's model went on with this task
             return await handler(request.override(model_settings={**request.model_settings, **claude_settings()}))
 
     try:  # text sent again on every step costs far less once cached

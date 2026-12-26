@@ -30,7 +30,7 @@ def _heard(gate: ActionGate) -> List[HumanMessage]:
     return [HumanMessage(f"[Said while you were working] {text}") for text in gate.take_said()]
 
 
-def steering(gate: ActionGate) -> Any:
+def steering(gate: ActionGate, recovery: Any = None) -> Any:
     """Middleware that hands the agent what the user says during the task."""
     from langchain.agents.middleware import AgentMiddleware, hook_config
 
@@ -43,6 +43,9 @@ def steering(gate: ActionGate) -> Any:
             calls = getattr(state["messages"][-1], "tool_calls", None) or []
             if not gate.said:
                 if not calls:
+                    check = recovery.before_finishing() if recovery is not None and not gate.stopped else ""
+                    if check:  # its last step failed: another way first, or a plain word about it
+                        return {"messages": [HumanMessage(check)], "jump_to": "model"}
                     gate.listening = False  # this was the final answer; what comes now is a new task
                 return None
             skipped = [ToolMessage(SKIPPED, tool_call_id=c["id"], name=c["name"], status="error") for c in calls]

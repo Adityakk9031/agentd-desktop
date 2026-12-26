@@ -114,5 +114,11 @@ def find(name: str, apps: Optional[Dict[str, str]] = None) -> Optional[Tuple[str
     return None
 
 
+def near(name: str) -> list:
+    """Installed apps that may be meant by a name find() does not know or finds twice."""
+    words = [w for w in _plain(name).split() if len(w) > 2]
+    return [title for title in installed() if any(w in _plain(title).split() for w in words)][:6]
+
+
 def start(app_id: str) -> None:
     subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

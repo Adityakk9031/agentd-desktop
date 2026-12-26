@@ -677,6 +677,9 @@ def _open_app(name: str, look: bool = True) -> str:
         apps.start(known[1])
     elif exe:
         subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif apps.installed():  # typing an unknown name into the Start menu only opens a web search
+        near = apps.near(name)
+        raise ValueError(f"No app called '{name}' is installed on this computer." + (f" Apps with a name like it: {', '.join(near)}." if near else ""))
     else:  # the way a person does it: Start menu search
         auto.SendKeys("{Win}", waitTime=0.8)
         auto.SendKeys(re.sub(r"([{}])", r"{\1}", name), interval=0.02, waitTime=1.0)

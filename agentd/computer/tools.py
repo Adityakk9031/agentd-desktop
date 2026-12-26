@@ -24,6 +24,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote_plus
 
 import httpx
 from langchain_core.tools import StructuredTool
@@ -91,6 +92,21 @@ def _matching_lines(file: Path, needle: str) -> List[str]:
     return found
 
 
+def in_use(path: Any) -> bool:
+    """Whether another program holds this file. Python only hears "permission denied", as for a file one may not touch at all."""
+    if sys.platform != "win32" or not path or not os.path.isfile(path):
+        return False
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel.CreateFileW(str(path), 0x40000000, 7, None, 3, 0, None)  # open for writing, sharing everything, changing nothing
+    if handle not in (None, ctypes.c_void_p(-1).value):
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+        return False
+    return ctypes.get_last_error() in (32, 33)
+
+
 def _safe(func):
     """Turn Blocked and ordinary errors into a message the agent can read."""
     @functools.wraps(func)  # keeps the signature, which defines the tool's arguments
@@ -101,6 +117,10 @@ def _safe(func):
             return f"BLOCKED: {exc}"
         except DocumentError as exc:
             return f"ERROR: {exc}"
+        except PermissionError as exc:
+            if in_use(exc.filename):
+                return f"ERROR: '{exc.filename}' is being used by another process: another program has it open. Nothing was changed."
+            return f"ERROR: {type(exc).__name__}: {exc}"
         except Exception as exc:
             return f"ERROR: {type(exc).__name__}: {exc}"
     return wrapper
@@ -262,6 +282,7 @@ def _sizes(folder: Path, seconds: float = 25) -> str:
 
 def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
     """The computer tools, bound to one run's gate."""
+    own: set = set()  # files this task made: it may write them again
 
     @_safe
     async def list_files(path: str = ".") -> str:
@@ -364,12 +385,18 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         return "\n".join(found) if found else "No matching files."
 
     @_safe
-    async def write_file(path: str, content: str) -> str:
-        """Create a file or replace its contents. Asks the user first. Also makes real Office files: for .xlsx give the rows as CSV (formulas like =SUM(B2:B4) work, the first row is the heading); for .docx and .pdf give Markdown (# headings, - lists, **bold**, | tables |), in any language."""
+    async def write_file(path: str, content: str, replace: bool = False) -> str:
+        """Create a file. Asks the user first. A file that was there before this task is only replaced with replace=true: use that when the user wants it changed or replaced. Also makes real Office files: for .xlsx give the rows as CSV (formulas like =SUM(B2:B4) work, the first row is the heading); for .docx and .pdf give Markdown (# headings, - lists, **bold**, | tables |), in any language."""
         file = resolve_path(path, writing=True)
         kind = file.suffix.lower()
         if kind in NOT_TEXT and kind not in MAKERS:
             return f"ERROR: text cannot be saved as a {kind} file; it would not open. For documents use .docx, .xlsx or .pdf."
+        if file.is_dir():
+            return f"ERROR: '{file}' is a folder. Give a file name in it."
+        if file.is_file() and not replace and file not in own:
+            about = file.stat()
+            return (f"ERROR: '{file}' already exists ({about.st_size} bytes, last changed {datetime.fromtimestamp(about.st_mtime):%Y-%m-%d %H:%M}). Nothing was changed. "
+                    f"The name '{downloads.free_path(file).name}' is free. To add to the file or change part of it use edit_file; to replace all of it, call again with replace=true.")
         action = "Replace" if file.exists() else "Create"
         if not await gate.request("write", f"{action} file {file}", _clip(content, 3000)):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
@@ -378,6 +405,7 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
             await asyncio.to_thread(make_document, file, content)
         else:
             await asyncio.to_thread(file.write_text, content, "utf-8")
+        own.add(file)
         return f"Saved {file} ({len(content)} characters)."
 
     @_safe
@@ -565,6 +593,9 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True,
                                      headers={"User-Agent": "Mozilla/5.0 (agentd web search)"}) as client:
             response = await client.post("https://html.duckduckgo.com/html/", data={"q": query})
+        if response.status_code != 200:  # too many searches: not the same as "nothing found"
+            return (f"ERROR: the search page answered {response.status_code} and shows no results now. "
+                    f"Search in the browser instead: https://www.bing.com/search?q={quote_plus(query)}")
         results = parse_search_results(response.text)[: max(1, min(int(max_results), 15))]
         if not results:
             return f"No results for '{query}'."

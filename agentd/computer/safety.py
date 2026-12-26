@@ -118,7 +118,7 @@ def check_url(url: str) -> str:
     try:
         addresses = {info[4][0] for info in socket.getaddrinfo(parsed.hostname, None)}
     except socket.gaierror:
-        raise Blocked(f"Could not find the website '{parsed.hostname}'.")
+        raise ConnectionError(f"Could not find the website '{parsed.hostname}'. The address is wrong, or there is no internet connection.")
     for address in addresses:
         ip = ipaddress.ip_address(address.split("%")[0])
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
