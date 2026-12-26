@@ -323,3 +323,20 @@ def test_windows_with_a_key_file_are_not_photographed(title, yes):
     from agentd.computer.safety import shows_key_file
 
     assert shows_key_file(title) is yes
+
+
+SENDING = "<!doctype html><meta charset=utf-8><title>Test send %s</title><label>Message <input aria-label='Message'></label><button onclick=\"document.getElementById('r').textContent+=' sent'\">Send message</button><p id='r'>Log:</p>"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", [SENDING], indirect=True)
+async def test_steps_before_a_send_are_done_and_the_send_waits_for_its_own_question(page):
+    """The whole list was refused, so filling in one message took three turns instead of one."""
+    user = Person(True)
+    shown = await user.use("desktop_read")
+    box, send = re.search(r'textbox "Message" \[ref=(\w+)\]', shown)[1], re.search(r'button "Send message" \[ref=(\w+)\]', shown)[1]
+    shown = await user.use("desktop_do", steps=[{"action": "type", "ref": box, "text": "hello"}, {"action": "click", "ref": send}])
+    assert "Not done yet" in shown and "Send message" in shown and "Log: sent" not in shown
+    assert not any(question[0] == "send" for question in user.asked)
+    await user.use("desktop_click", ref=re.search(r'button "Send message" \[ref=(\w+)\]', shown)[1])
+    assert user.asked[-1][0] == "send" and "Log: sent" in await user.use("desktop_read")

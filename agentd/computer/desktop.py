@@ -1060,6 +1060,15 @@ def _label_of(ref: str) -> str:
         return ""
 
 
+def _up_to_sending(steps: List[DesktopStep]) -> tuple:
+    """The steps before the first click that sends, deletes or pays, and what was held back. That click gets its own look and its own question."""
+    for number, step in enumerate(steps):
+        label = _label_of(step.ref) if step.action == "click" else ""
+        if label and number and (PURCHASE.search(label) or (COMMITS.search(label) and not NOT_A_COMMIT.search(label))):
+            return steps[:number], f'the click on "{label}"' + (f" and the {len(steps) - number - 1} after it" if len(steps) - number > 1 else "")
+    return steps, ""
+
+
 def _plan_steps(steps: List[DesktopStep]) -> List[str]:
     """Check every step before any of them runs, and describe them for the approval question."""
     if not 1 <= len(steps) <= MAX_STEPS:
@@ -1194,7 +1203,10 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         def act():
             w.interrupted = interrupted
             try:
-                interrupted()
+                try:
+                    interrupted()
+                except UserTookOver as exc:
+                    raise UserTookOver(str(exc).replace("so this stopped part-way", "so this was not started: nothing was clicked or typed")) from None
                 _not_the_browsers_door(_current_window(), w.refs.get(str(args[0]).strip("[]")) if args and isinstance(args[0], str) else None)
                 return func(*args)
             finally:
@@ -1334,6 +1346,7 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
     async def desktop_do(steps: List[DesktopStep]) -> str:
         """Do up to 10 steps in the current window in one go, using refs from the last desktop_read: click, type, keys, wait. All steps are checked first; if one fails, the rest do not run. Use it when you already know the next steps; steps that need something that only appears later belong in the next call."""
         steps = [s if isinstance(s, DesktopStep) else DesktopStep(**s) for s in steps]
+        steps, held = await w.run(_up_to_sending, steps)
         lines = await w.run(_plan_steps, steps)
         window = await w.run(lambda: _shown_name(_current_window()))
         clicked = {ref_name(step.ref) for step in steps if step.action == "click"} & set(w.on_page)
@@ -1344,6 +1357,8 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         if not only_waits and not await ask(f"Do {len(lines)} step{'s' if len(lines) > 1 else ''} in {window}", "\n".join(lines)):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
         result = await framed(_do_steps, steps)
+        if held and not re.match("PAUSED|BLOCKED|ERROR", result):
+            result += f'\nNot done yet: {held}. Check what is filled in, then do that on its own with desktop_click.'
         return result + "\n\n" + await w.run(_snapshot)
 
     async def desktop_wait_for(text: str, gone: bool = False, timeout_seconds: int = 300) -> str:

@@ -29,7 +29,7 @@ from urllib.parse import quote_plus
 import httpx
 from langchain_core.tools import StructuredTool
 
-from agentd.computer import downloads
+from agentd.computer import downloads, recycle
 from agentd.computer.documents import MAKERS, NOT_TEXT, READERS, DocumentError, combine_pdf, edit_document, picture_of, PICTURES, make_document, read_document
 from agentd.computer.safety import Blocked, check_command, check_url, is_protected, resolve_path, workspace
 from agentd.safety.gate import ActionGate
@@ -433,6 +433,35 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         return f"Edited {file}."
 
     @_safe
+    async def delete_files(paths: List[str]) -> str:
+        """Delete files or folders on this computer (up to 100 at once). They go to the Recycle Bin, so the user can get them back. Asks the user first. Always use this instead of a command, unless the user wants something gone for good."""
+        if not 1 <= len(paths) <= 100:
+            return "ERROR: give 1 to 100 files or folders."
+        found, missing = [], []
+        for path in dict.fromkeys(paths):
+            real = resolve_path(path, writing=True)  # raises for what must never be touched
+            raw = Path(os.path.expandvars(str(path))).expanduser()
+            here = Path(os.path.abspath(raw if raw.is_absolute() else workspace() / raw))  # a link itself, not what it points to
+            if recycle.too_much(real) or recycle.too_much(here):
+                raise Blocked(f"'{here}' is a whole drive or one of the user's main folders. The agent may not delete it.")
+            (found if os.path.lexists(here) else missing).append(here)
+        if not found:
+            return "ERROR: nothing was deleted, because this does not exist: " + ", ".join(map(str, missing))
+        names = "\n".join(f"{p}{'  (folder, with everything in it)' if p.is_dir() else ''}" for p in found)
+        title = f"Delete {found[0].name}" if len(found) == 1 else f"Delete {len(found)} files or folders"
+        if not await gate.request("delete", f"{title} (to the {recycle.bin_name()})", _clip(names, 3000)):
+            return "The user declined this action. Do not try it again; tell them what you wanted to do."
+        try:
+            await asyncio.to_thread(recycle.recycle, found)
+        except OSError as exc:
+            left = [p for p in found if os.path.lexists(p)]
+            return f"ERROR: {exc} Still there: {', '.join(map(str, left)) or 'nothing'}. Do not delete it for good by yourself; tell the user."
+        left = [p for p in found if os.path.lexists(p)]
+        own.difference_update(found)
+        return (f"Moved {len(found) - len(left)} to the {recycle.bin_name()}." + (f" Still there: {', '.join(map(str, left))}." if left else "")
+                + (f" Not found: {', '.join(map(str, missing))}." if missing else ""))
+
+    @_safe
     async def run_command(command: str, folder: str = ".", timeout_seconds: int = 120) -> str:
         """Run a command on this computer (PowerShell on Windows, bash elsewhere) and return its output. Asks the user first."""
         check_command(command)
@@ -629,7 +658,7 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
             return f"Nothing you saved contains '{text}'."
         return f"Forgot {removed} note(s) and {talks} earlier conversation(s)."
 
-    functions = [list_files, folder_sizes, read_file, look_at_file, search_files, write_file, edit_file, run_command, fetch_url, download_file, combine_pdfs, web_search,
+    functions = [list_files, folder_sizes, read_file, look_at_file, search_files, write_file, edit_file, delete_files, run_command, fetch_url, download_file, combine_pdfs, web_search,
                  open_on_computer, remember, search_memory, forget]
     return [StructuredTool.from_function(coroutine=f, name=f.__name__, description=(f.__doc__ or "").strip()) for f in functions]
 
