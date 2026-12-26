@@ -324,13 +324,20 @@ def test_a_song_by_name_starts_at_once(said, song):
     assert (found.value if found and found.kind == "song" else None) == song
 
 
-def test_the_first_result_is_played_and_never_an_earlier_search():
-    from agentd.computer.instant import _first_play
+def test_the_song_asked_for_is_played_and_nothing_else():
+    from agentd.computer.instant import _song_found
 
-    page = ('- button "Play" [ref=d42]\n- item "Search for Kesariya | Spotify" [ref=d52]\n- link "Songs" [ref=d57]\n- checkbox "Songs" [ref=d58]\n'
-            '- link "Kesariya" [ref=d77]\n- link "Pritam" [ref=d78]\n- button "Play" [ref=d81]\n- button "Play Chaleya" [ref=d82]')
-    assert _first_play(page, "Kesariya") == "d81"
-    assert _first_play(page, "Raabta") == "" and _first_play(page.replace('- button "Play" [ref=d81]\n', ""), "Kesariya") == ""
+    def page(query, *rows):
+        return ('- button "Play" [ref=d42]\n- item "Search for ' + query + ' | Spotify" [ref=d52]\n- link "Songs" [ref=d57]\n- checkbox "Songs" [ref=d58]\n' + "\n".join(rows))
+
+    top = ('- link "Kesariya (From "Brahmastra")" [ref=d77]', '- link "Pritam" [ref=d78]', '- button "Play" [ref=d81]', '- button "Play Chaleya" [ref=d82]')
+    assert _song_found(page("Kesaria", *top), "Kesaria", "Kesaria") == ("d81", "")
+    assert _song_found(page("Kesaria", *top), "Raabta", "Raabta") is None  # still the earlier search
+    assert _song_found(page("Kesaria", *top[:2]), "Kesaria", "Kesaria") is None  # still loading
+    bandhu = ('- link "Tum Hi Ho Bandhu" [ref=d76]', '- link "Pritam" [ref=d77]', '- button "Play" [ref=d80]')
+    row = ('- button "Play Tum Hi Ho" [ref=d81]', '- link "Tum Hi Ho" [ref=d82]', '- link "Arijit Singh" [ref=d83]')
+    assert _song_found(page("Tum+Hi+Ho", *bandhu, *row), "Tum Hi Ho", "Tum Hi Ho") == ("", "Arijit Singh")
+    assert _song_found(page("Tom+Hihol", *bandhu), "Tom Hihol", "Tom Hihol") == ("", "")
 
 
 @pytest.mark.parametrize("args, shown", [({"action": "play_song", "song": "Raabta"}, "Music: playing Raabta"), ({"action": "next"}, "Music: next song"), ({}, "Music: looking what plays")])

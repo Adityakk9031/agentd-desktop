@@ -256,27 +256,60 @@ def _song(plain: str) -> Optional[Instant]:
 
 
 def _start_song(name: str) -> bool:
-    """Search in the Spotify app and press Play beside the first result, which also fills the queue. False when that is not on the screen."""
-    os.startfile("spotify:search:" + quote(name))  # noqa: S606 - the installed app's own address
-    until = time.monotonic() + 12
+    """Search in the Spotify app and press Play beside the first result, which also fills the queue. False when that is not this song."""
+    query, again, shown = name, True, 0.0
+    os.startfile("spotify:search:" + quote(query))  # noqa: S606 - the installed app's own address
+    until = time.monotonic() + 14
     while time.monotonic() < until:
         time.sleep(0.6)
         windows = desktop._called("Spotify")
         if len(windows) != 1:
             continue
         desktop.worker().window = windows[0]
-        ref = _first_play(desktop._snapshot(), name)
+        found = _song_found(desktop._snapshot(), query, name)
+        if found is None:
+            continue
+        ref, artist = found
         if ref:
             desktop.worker().refs[ref].GetInvokePattern().Invoke()
             return True
+        shown = shown or time.monotonic()
+        if time.monotonic() - shown < 3:  # the new heading stands over the old results for a moment
+            continue
+        if not (artist and again):
+            return False
+        query, again, shown = f"{name} {artist}", False, 0.0  # with its singer, the song itself comes first
+        os.startfile("spotify:search:" + quote(query))  # noqa: S606
     return False
 
 
-def _first_play(page: str, name: str) -> str:
-    """The Play button of the first result; "" while the page still shows an earlier search."""
-    _, found, results = page.partition(f'"Search for {name} | Spotify"')
-    first = re.search(r'link "[^\n]+\n(?:- (?!button)[^\n]*\n)*- button "Play" \[ref=(d\d+)\]', results) if found else None
-    return first[1] if first else ""
+def _same_song(title: str, name: str) -> bool:
+    """Whether a result is the song asked for: "Kesariya (From "Brahmastra")" is "Kesaria", "Tum Hi Ho Bandhu" is not "Tum Hi Ho"."""
+    import difflib
+
+    def plain(text: str) -> str:
+        return re.sub(r"[\W_]+", " ", re.split(r" \(| \[| - | by ", text.casefold())[0]).strip()
+
+    a, b = plain(title), plain(name)
+    return bool(a and b) and difflib.SequenceMatcher(None, a, b).ratio() >= 0.82
+
+
+def _song_found(page: str, query: str, name: str) -> Optional[tuple]:
+    """(Play button of the first result, "") when that is the song; ("", its singer) when the song stands lower down;
+    ("", "") when it is not there; None while the page still loads or shows an earlier search."""
+    heading = re.search(r'"Search for ([^\n]+) \| Spotify"', page)
+    if not heading or heading[1].replace("+", " ").casefold() != query.casefold():
+        return None
+    results = page[heading.end():]
+    first = re.search(r'link "([^\n]+)" \[ref=d\d+\]\n(?:- link [^\n]*\n)*- button "Play" \[ref=(d\d+)\]', results)
+    if not first:
+        return None
+    if _same_song(first[1], name):
+        return first[2], ""
+    for row in re.finditer(r'- button "Play [^\n]+\n- link "([^\n]+)" \[ref=d\d+\]\n- link "([^\n]+)" \[ref', results):
+        if _same_song(row[1], name):
+            return "", row[2]
+    return "", ""
 
 
 def _fixed(low: str) -> Optional[Instant]:
