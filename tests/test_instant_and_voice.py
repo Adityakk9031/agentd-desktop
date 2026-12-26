@@ -334,6 +334,8 @@ def test_the_song_asked_for_is_played_and_nothing_else():
     assert _song_found(page("Kesaria", *top), "Kesaria", "Kesaria") == ("d81", "")
     assert _song_found(page("Kesaria", *top), "Raabta", "Raabta") is None  # still the earlier search
     assert _song_found(page("Kesaria", *top[:2]), "Kesaria", "Kesaria") is None  # still loading
+    for asked, plays in (("Kesariya Pritam", ("d81", "")), ("Kesariya Arijit", ("", ""))):  # the singer may be part of the name
+        assert _song_found(page(asked, *top), asked, asked) == plays
     bandhu = ('- link "Tum Hi Ho Bandhu" [ref=d76]', '- link "Pritam" [ref=d77]', '- button "Play" [ref=d80]')
     row = ('- button "Play Tum Hi Ho" [ref=d81]', '- link "Tum Hi Ho" [ref=d82]', '- link "Arijit Singh" [ref=d83]')
     assert _song_found(page("Tum+Hi+Ho", *bandhu, *row), "Tum Hi Ho", "Tum Hi Ho") == ("", "Arijit Singh")

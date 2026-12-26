@@ -594,6 +594,10 @@ class Said(BaseModel):
 async def say_to_run(run_id: str, request: Said):
     """Say something to the agent while it works: a correction, an addition or a question."""
     gate = GATES.get(run_id)
+    if gate is not None:
+        done = await _meanwhile(request.text)
+        if done:
+            return {"ok": True, "answer": done}
     if gate is None or not gate.say(request.text):
         raise HTTPException(status_code=409, detail="That task can no longer take in something new")
     return {"ok": True}
@@ -725,6 +729,21 @@ async def run_automation(automation_id: str):
         raise HTTPException(status_code=503, detail="Scheduler not running")
     scheduler.launch(automation_id, by_hand=True)
     return _automation_json(automation_store.get(automation_id))
+
+
+async def _meanwhile(text: str) -> str:
+    """"Pause the music" or "remind me in 5 minutes", said while a task runs: done at once, and the task goes on undisturbed."""
+    from agentd.computer import instant
+    from agentd.services.reminders import set_reminder
+
+    if not instant.enabled():
+        return ""
+    reminder = await asyncio.to_thread(set_reminder, text, automation_store)
+    command = None if reminder else instant.match(text, in_front=False)
+    if reminder or command is None or command.kind not in ("playing", "media"):
+        return reminder or ""
+    done = await instant.run(text, in_front=False)
+    return done["answer"] if done else ""
 
 
 async def _instant(request: TaskRequest) -> Optional[SubmitResponse]:

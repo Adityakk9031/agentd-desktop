@@ -23,7 +23,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from langchain_core.tools import StructuredTool
@@ -215,6 +215,51 @@ def run_shell(command: str, cwd: str, timeout: float, stop: threading.Event) -> 
         job.close()
 
 
+def _sizes(folder: Path, seconds: float = 25) -> str:
+    until, total, count, cut = time.monotonic() + seconds, 0, 0, False
+    top: Dict[str, int] = {}
+    kinds: Dict[str, List[int]] = {}
+    files: List[Tuple[int, str]] = []
+    waiting = [(str(folder), "")]
+    while waiting:
+        if time.monotonic() > until:
+            cut = True
+            break
+        where, first = waiting.pop()
+        try:
+            entries = list(os.scandir(where))
+        except OSError:
+            continue  # a folder this account may not open
+        for entry in entries:
+            try:
+                name = first or entry.name + (os.sep if entry.is_dir(follow_symlinks=False) else "")
+                if entry.is_junction() if hasattr(entry, "is_junction") else False:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    waiting.append((entry.path, name))
+                    continue
+                if entry.is_symlink():
+                    continue
+                size = entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                continue
+            total, count = total + size, count + 1
+            top[name] = top.get(name, 0) + size
+            kind = kinds.setdefault(os.path.splitext(entry.name)[1].lower() or "(none)", [0, 0])
+            kind[0], kind[1] = kind[0] + size, kind[1] + 1
+            files.append((size, os.path.relpath(entry.path, folder)))
+            if len(files) > 4000:
+                files = sorted(files, reverse=True)[:15]
+
+    def shown(size: int) -> str:
+        return f"{size / 1024 ** 3:.1f} GB" if size >= 1024 ** 3 else f"{size / 1024 ** 2:.1f} MB"
+
+    return "\n".join([f"{folder}: {shown(total)} in {count} files" + (f" (counted for {seconds:.0f} seconds only, there is more)" if cut else ""),
+                      "\nBiggest things directly in it:", *(f"{shown(size)}  {name}" for name, size in sorted(top.items(), key=lambda x: -x[1])[:15]),
+                      "\nBiggest files anywhere in it:", *(f"{shown(size)}  {name}" for size, name in sorted(files, reverse=True)[:15]),
+                      "\nBy kind:", *(f"{shown(size)}  {kind} ({n} files)" for kind, (size, n) in sorted(kinds.items(), key=lambda x: -x[1][0])[:10])])
+
+
 def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
     """The computer tools, bound to one run's gate."""
 
@@ -227,6 +272,14 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
         entries = sorted(folder.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))[:300]
         lines = [f"{'[folder] ' if e.is_dir() else ''}{e.name}" + ("" if e.is_dir() else f"  ({e.stat().st_size} bytes)") for e in entries]
         return f"{folder}\n" + ("\n".join(lines) or "(empty)")
+
+    @_safe
+    async def folder_sizes(path: str = ".") -> str:
+        """What takes up space in a folder on this computer: its size, the biggest folders and files, and the size per kind of file. Only looks. Much faster than a command."""
+        folder = resolve_path(path)
+        if not folder.is_dir():
+            return f"ERROR: '{folder}' is not a folder."
+        return await asyncio.to_thread(_sizes, folder)
 
     @_safe
     async def read_file(path: str, start: int = 0) -> str:
@@ -463,8 +516,8 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
 
     @_safe
     async def open_on_computer(target: str) -> str:
-        """Open a file, folder, web address or Windows settings page (like ms-settings:display) or the user's own folder (shell:My Pictures, shell:Downloads, shell:Personal for Documents) in its usual app on this computer. Asks the user first."""
-        is_url = re.match(r"^https?://|^ms-settings:[a-z-]*$|^shell:(my )?(pictures|music|video|downloads|desktop|personal)$", target or "", re.I)
+        """Open a file, folder, web address or Windows settings page (like ms-settings:display), a Microsoft Store search (ms-windows-store://search/?query=VLC) or the user's own folder (shell:My Pictures, shell:Downloads, shell:Personal for Documents) in its usual app on this computer. Asks the user first."""
+        is_url = re.match(r"^https?://|^ms-settings:[a-z-]*$|^ms-windows-store://search/\?query=[\w%+ .-]{1,80}$|^shell:(my )?(pictures|music|video|downloads|desktop|personal)$", target or "", re.I)
         opened = target if is_url else str(resolve_path(target))
         if not is_url and not Path(opened).exists():
             return f"ERROR: '{opened}' does not exist."
@@ -545,7 +598,7 @@ def build_computer_tools(gate: ActionGate) -> List[StructuredTool]:
             return f"Nothing you saved contains '{text}'."
         return f"Forgot {removed} note(s) and {talks} earlier conversation(s)."
 
-    functions = [list_files, read_file, look_at_file, search_files, write_file, edit_file, run_command, fetch_url, download_file, combine_pdfs, web_search,
+    functions = [list_files, folder_sizes, read_file, look_at_file, search_files, write_file, edit_file, run_command, fetch_url, download_file, combine_pdfs, web_search,
                  open_on_computer, remember, search_memory, forget]
     return [StructuredTool.from_function(coroutine=f, name=f.__name__, description=(f.__doc__ or "").strip()) for f in functions]
 

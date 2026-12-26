@@ -273,7 +273,10 @@ function activityFeed(runId) {
       for (const event of events) {
         if (event.type === "action") addAction(event.id, event.summary, "running");
         else if (event.type === "action_done" && rows.has(event.id)) rows.get(event.id).className = "act " + (event.ok ? "ok" : "fail");
-        else if (event.type === "approval") question(event);
+        else if (event.type === "approval") {
+          question(event);
+          if (window.agentdApp?.attention && !events.some((e) => e.type === "approval_resolved" && e.id === event.id)) window.agentdApp.attention("question", event.title);
+        }
         else if (event.type === "note") list.append(el("div", { class: "act note" }, event.text));
         else if (event.type === "reviewed") addAction("reviewed-" + list.childElementCount, "Approved by the reviewer: " + event.title, "ok reviewed");
         else if (event.type === "approval_resolved") {
@@ -373,10 +376,14 @@ async function tell(text) {
   taskInput.value = ""; taskInput.style.height = "auto";
   showSend();
   try {
-    await api(`/api/runs/${run.runId}/say`, { method: "POST", body: JSON.stringify({ text }) });
+    const { answer } = await api(`/api/runs/${run.runId}/say`, { method: "POST", body: JSON.stringify({ text }) });
     addMessage("user", el("div", { class: "body" }, text));
-    messages.append(run.waiting);  // the work goes on below what you said
     record({ kind: "user", text });
+    if (answer) {  // done at once, beside the task
+      addMessage("agent", el("div", { class: "body answer" }, answer));
+      record({ kind: "result", result: { final_answer: answer, model: "instant" } });
+    }
+    messages.append(run.waiting);  // the work goes on below what you said
     messages.scrollTop = messages.scrollHeight;
   } catch {  // it had just finished
     taskInput.value = text;
@@ -439,6 +446,7 @@ $("composer").addEventListener("submit", async (event) => {
     record({ kind: "result", result });
     if (current === session) { waiting.remove(); renderResult(result); }
     Voice.speak(result.final_answer || "");
+    if (Date.now() - started > 8000 && window.agentdApp?.attention) window.agentdApp.attention("done", result.final_answer || "Done.");
   } catch (error) {
     const text = error.name === "AbortError" ? "Stopped." : error.message;
     record({ kind: "error", text });

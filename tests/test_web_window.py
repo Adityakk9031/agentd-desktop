@@ -258,7 +258,9 @@ async def test_a_panel_built_from_plain_blocks_is_used_like_real_buttons(page):
     shown = await user.use("desktop_do", steps=[{"action": "type", "ref": box, "text": "0"}, {"action": "click", "ref": save}])
     assert "Expected pay?" in shown and "Skip this question" in shown
     assert 'Type into "the text box": 0' in user.asked[-1][2] and 'Click "Save"' in user.asked[-1][2]
-    shown = await user.use("desktop_click", ref=re.search(r'"Skip this question" \[ref=(\w+)', shown)[1])
+    before = len(user.asked)
+    shown = await user.use("desktop_do", steps=[{"action": "click", "ref": re.search(r'"Skip this question" \[ref=(\w+)', shown)[1]}, {"action": "wait", "seconds": 0.5}])
+    assert len(user.asked) == before  # a harmless click needs no question, sent with other steps or alone
     assert "Will you move?" in shown
     assert '- radio "Yes"' in shown, shown
     yes = re.search(r'- radio "Yes" \[ref=(\w+)', shown)[1]

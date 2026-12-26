@@ -283,14 +283,18 @@ def _start_song(name: str) -> bool:
     return False
 
 
-def _same_song(title: str, name: str) -> bool:
-    """Whether a result is the song asked for: "Kesariya (From "Brahmastra")" is "Kesaria", "Tum Hi Ho Bandhu" is not "Tum Hi Ho"."""
+def _same_song(title: str, name: str, singers: str = "") -> bool:
+    """Whether a result is the song asked for: "Kesariya (From "Brahmastra")" is "Kesaria", "Tum Hi Ho Bandhu" is not "Tum Hi Ho".
+    The singer may be part of the name: "Tum Hi Ho Arijit Singh"."""
     import difflib
 
     def plain(text: str) -> str:
         return re.sub(r"[\W_]+", " ", re.split(r" \(| \[| - | by ", text.casefold())[0]).strip()
 
     a, b = plain(title), plain(name)
+    for singer in singers.split("\n"):
+        if plain(singer) and b.endswith(" " + plain(singer)) and b != a:
+            b = b[: -len(plain(singer))].strip()
     return bool(a and b) and difflib.SequenceMatcher(None, a, b).ratio() >= 0.82
 
 
@@ -301,13 +305,13 @@ def _song_found(page: str, query: str, name: str) -> Optional[tuple]:
     if not heading or heading[1].replace("+", " ").casefold() != query.casefold():
         return None
     results = page[heading.end():]
-    first = re.search(r'link "([^\n]+)" \[ref=d\d+\]\n(?:- link [^\n]*\n)*- button "Play" \[ref=(d\d+)\]', results)
+    first = re.search(r'link "([^\n]+)" \[ref=d\d+\]\n((?:- link [^\n]*\n)*)- button "Play" \[ref=(d\d+)\]', results)
     if not first:
         return None
-    if _same_song(first[1], name):
-        return first[2], ""
+    if _same_song(first[1], name, "\n".join(re.findall(r'link "([^\n]+)" \[ref', first[2]))):
+        return first[3], ""
     for row in re.finditer(r'- button "Play [^\n]+\n- link "([^\n]+)" \[ref=d\d+\]\n- link "([^\n]+)" \[ref', results):
-        if _same_song(row[1], name):
+        if _same_song(row[1], name, row[2]):
             return "", row[2]
     return "", ""
 

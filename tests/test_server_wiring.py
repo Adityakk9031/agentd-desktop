@@ -267,6 +267,31 @@ def test_saying_something_to_a_finished_or_unknown_task_is_refused(server):
         assert client.post(f"/api/runs/{run_id}/say", json={"text": "and one more thing"}).status_code == 409
 
 
+def test_music_and_reminders_are_done_at_once_while_a_task_runs(server, monkeypatch):
+    client, app, _ = server
+    from agentd.computer import instant
+    from agentd.server import app as module
+
+    said, ran = [], []
+
+    class Busy:
+        def say(self, text):
+            said.append(text)
+            return True
+
+    async def run(text, in_front=True):
+        ran.append(text)
+        return {"answer": "Paused Spotify.", "ok": True, "kind": "playing", "seconds": 0.1}
+
+    monkeypatch.setattr(instant, "run", run)
+    monkeypatch.setitem(module.GATES, "busy-run", Busy())
+    say = lambda text: client.post("/api/runs/busy-run/say", json={"text": text}).json()
+    assert say("Pause the music") == {"ok": True, "answer": "Paused Spotify."}
+    assert "Drink water" in say("Remind me in 20 minutes to drink water")["answer"]
+    assert say("use the blue one instead") == {"ok": True} and say("open Notepad") == {"ok": True}  # these are for the task
+    assert said == ["use the blue one instead", "open Notepad"] and ran == ["Pause the music"]
+
+
 def test_linking_a_chat_account_from_the_app(server, monkeypatch):
     from agentd.channels.linking import Person
 

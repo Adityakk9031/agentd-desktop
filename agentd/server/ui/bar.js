@@ -83,8 +83,13 @@ function progress(events) {  // the bar comes back by itself when there is a que
 async function tell(text) {
   Voice.hush();
   try {
-    await api(`/api/runs/${running.runId}/say`, { method: "POST", body: JSON.stringify({ text }) });
+    const { answer } = await api(`/api/runs/${running.runId}/say`, { method: "POST", body: JSON.stringify({ text }) });
     remember({ kind: "user", text });
+    if (answer) {  // done at once, beside the task: its question, if any, still waits
+      remember({ kind: "result", result: { final_answer: answer, model: "instant" } });
+      $("bar-said").textContent = `${text}: ${answer}`;
+      return;
+    }
     question = null;
     $("bar-ask").replaceChildren();
     $("bar-said").textContent = text;

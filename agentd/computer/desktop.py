@@ -1050,6 +1050,13 @@ class DesktopStep(BaseModel):
 MAX_STEPS = 10
 
 
+def _label_of(ref: str) -> str:
+    try:
+        return _label(_control(ref))
+    except Exception:
+        return ""
+
+
 def _plan_steps(steps: List[DesktopStep]) -> List[str]:
     """Check every step before any of them runs, and describe them for the approval question."""
     if not 1 <= len(steps) <= MAX_STEPS:
@@ -1283,18 +1290,14 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         """Control the music or video that plays on this computer, and say what plays then. Much faster than clicking in the player. action: "play_song" (song: its name and artist; needs the Spotify app), "pause", "resume", "next", "previous" or "what" (only tells what plays now)."""
         from agentd.computer import instant, media
 
-        steps = {"pause": "Pause the music", "resume": "Go on with the music", "next": "Play the next song", "previous": "Go back to the previous song",
-                 "play_song": f"Play {song.strip()} in Spotify", "what": ""}
-        if action not in steps:
-            raise ValueError(f"action is one of: {', '.join(steps)}.")
+        if action not in ("play_song", "pause", "resume", "next", "previous", "what"):
+            raise ValueError("action is play_song, pause, resume, next, previous or what.")
         if action == "what":
             playing = await asyncio.to_thread(media.playing_in, "")
             return f"Playing now: {playing}." if playing else "Nothing is playing."
         if action == "play_song" and not song.strip():
             raise ValueError("Give the song's name.")
-        if not await ask(steps[action]):
-            return "The user declined this action. Do not try it again; tell them what you wanted to do."
-        if action == "play_song":
+        if action == "play_song":  # never asked for, like the same words said to agentd directly: it can be undone with one word
             await hands_off()
             return await instant.play_song(song.strip()) or "The Spotify app is not installed or did not show this song. Look with desktop_read, or play it on a website."
         return await asyncio.to_thread(media.skip if action in ("next", "previous") else media.control, "play" if action == "resume" else action)
@@ -1330,7 +1333,11 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         steps = [s if isinstance(s, DesktopStep) else DesktopStep(**s) for s in steps]
         lines = await w.run(_plan_steps, steps)
         window = await w.run(lambda: _shown_name(_current_window()))
-        only_waits = all(step.action not in ("click", "type", "keys") for step in steps)
+        clicked = {ref_name(step.ref) for step in steps if step.action == "click"} & set(w.on_page)
+        free = {ref for ref in clicked if w.on_page[ref] in HARMLESS_KINDS or HARMLESS_BUTTON.search(await w.run(_label_of, ref))}
+        # Like single clicks: moving around on a website (closing a notice, skipping an advert) needs no question
+        only_waits = all(step.action not in ("click", "type", "keys") or (step.action == "click" and ref_name(step.ref) in free) for step in steps) \
+            and not SIGN_IN_PAGE.search(window)
         if not only_waits and not await ask(f"Do {len(lines)} step{'s' if len(lines) > 1 else ''} in {window}", "\n".join(lines)):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."
         result = await framed(_do_steps, steps)

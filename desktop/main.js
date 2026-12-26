@@ -138,8 +138,10 @@ function createWindow() {
     backgroundColor: "#1b1b1a",
     title: "agentd",
     autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, "app-preload.js") },
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, "app-preload.js"),
+      backgroundThrottling: false },  // the agent often works in a window that covers this one
   });
+  mainWindow.on("focus", () => mainWindow.flashFrame(false));
   mainWindow.on("close", (event) => {
     if (quitting || !tray) return;
     event.preventDefault();
@@ -171,7 +173,7 @@ function openMain() {
 // What automations and reminders have to tell. Each is shown once, also while the window is closed.
 
 const shownNotices = new Set();  // kept until clicked or closed: otherwise a click could go nowhere
-function showNotice({ title, body }) {
+function showNotice({ title, body, page = "automations" }) {
   if (!Notification.isSupported()) return false;
   const notice = new Notification({ title, body: body.replace(/[*#`]/g, "").trim().slice(0, 240), icon: path.join(__dirname, "tray.png"),
     timeoutType: title.startsWith("Reminder") ? "never" : "default" });
@@ -179,7 +181,7 @@ function showNotice({ title, body }) {
   notice.on("click", () => {
     forget();
     openMain();
-    if (mainWindow) mainWindow.webContents.executeJavaScript('location.hash = "automations"').catch(() => {});
+    if (mainWindow) mainWindow.webContents.executeJavaScript(page ? `location.hash = ${JSON.stringify(page)}` : "0").catch(() => {});
   });
   notice.on("close", forget);
   shownNotices.add(notice);
@@ -187,6 +189,17 @@ function showNotice({ title, body }) {
   notice.show();
   return true;
 }
+
+// The agent works in other windows, which then cover this one: a question must not wait behind them unseen.
+// The window comes to the front without taking the keyboard, so nothing typed elsewhere can answer it.
+ipcMain.on("app:attention", (event, what, text) => {
+  if (!fromMain(event) || !mainWindow || mainWindow.isFocused() || SMOKE) return;
+  mainWindow.flashFrame(true);
+  if (what === "question" && mainWindow.isVisible() && !mainWindow.isMinimized()) {
+    mainWindow.setAlwaysOnTop(true);
+    mainWindow.setAlwaysOnTop(false);  // on top of the others, but not for ever
+  } else showNotice({ title: what === "question" ? "agentd needs your answer" : "agentd has finished", body: text, page: "" });
+});
 
 function watchNotices(origin, token) {
   let asking = false;

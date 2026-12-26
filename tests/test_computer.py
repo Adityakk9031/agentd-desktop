@@ -73,6 +73,10 @@ async def test_reading_needs_no_permission(home):
     t = tools(gate)
 
     assert "notes.txt" in await t["list_files"].ainvoke({"path": "."})
+    (home / "films" / "old").mkdir(parents=True)
+    (home / "films" / "old" / "trip.mp4").write_bytes(b"x" * 3 * 1024 ** 2)
+    sizes = await t["folder_sizes"].ainvoke({"path": "."})
+    assert "3.0 MB  films" in sizes and "trip.mp4" in sizes and "3.0 MB  .mp4 (1 files)" in sizes
     assert await t["read_file"].ainvoke({"path": "notes.txt"}) == "buy milk"
     assert "notes.txt" in await t["search_files"].ainvoke({"name_pattern": "*.txt", "containing": "milk"})
     assert (await t["read_file"].ainvoke({"path": ".env"})).startswith("BLOCKED")
