@@ -25,6 +25,16 @@ from agentd.safety.gate import SUPERSEDED, ActionGate
 SKIPPED = "NOT DONE: the user said something new before this step started. Read their message, then decide what to do."
 ASKED = "NOT DONE: instead of answering the question about this step, the user said something new. Read their message, then decide what to do."
 
+CUT_OFF = ("ERROR: your message was cut off because it was too long, so this step was not carried out and nothing was changed. "
+           "Do it in smaller parts: create the file with the first part, then add the rest with edit_file or in further files.")
+
+
+def _cut_off(message: Any) -> bool:
+    """The model reached its limit in the middle of this message. What it wanted to write is then only half there."""
+    about = getattr(message, "response_metadata", None) or {}
+    reason = about.get("stop_reason") or about.get("finish_reason") or about.get("done_reason")
+    return str(reason).lower() in ("max_tokens", "length", "model_length")
+
 
 def _heard(gate: ActionGate) -> List[HumanMessage]:
     return [HumanMessage(f"[Said while you were working] {text}") for text in gate.take_said()]
@@ -41,6 +51,8 @@ def steering(gate: ActionGate, recovery: Any = None) -> Any:
         @hook_config(can_jump_to=["model"])
         async def aafter_model(self, state, runtime):
             calls = getattr(state["messages"][-1], "tool_calls", None) or []
+            if calls and not gate.said and _cut_off(state["messages"][-1]):
+                return {"messages": [ToolMessage(CUT_OFF, tool_call_id=c["id"], name=c["name"], status="error") for c in calls], "jump_to": "model"}
             if not gate.said:
                 if not calls:
                     check = recovery.before_finishing() if recovery is not None and not gate.stopped else ""

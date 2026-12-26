@@ -201,3 +201,26 @@ async def test_a_provider_that_fails_mid_task_is_asked_again_and_then_replaced(h
 @pytest.mark.parametrize("problem, may_pass", [(httpx.ReadTimeout("x"), True), (Exception("Overloaded"), True), (Exception("insufficient_quota"), False), (Exception("invalid x-api-key"), False), (KeyError("bug"), False)])
 def test_only_passing_troubles_are_waited_for(problem, may_pass):
     assert passing(problem) is may_pass
+
+
+def test_what_was_done_after_the_last_picture_is_looked_at_once():
+    """In Paint, Esc after pasting threw the drawing away, and the agent said it was there."""
+    steps = Recovery()
+    for name in ("desktop_open_app", "desktop_screenshot", "desktop_keys", "desktop_screenshot"):
+        steps.after(name, {}, "ok")
+    assert steps.before_finishing() == ""
+    steps.after("desktop_keys", {"keys": "{Esc}"}, "Pressed {Esc}.")
+    assert "desktop_screenshot" in steps.before_finishing()
+    assert steps.before_finishing() == ""  # only once
+
+
+@pytest.mark.parametrize("names", [
+    ("desktop_read", "desktop_click"),                                 # the list after a click shows how it ended
+    ("desktop_screenshot", "desktop_click_at", "desktop_close"),       # nothing left to look at
+    ("desktop_screenshot", "desktop_click_at", "desktop_screenshot"),
+    ("desktop_screenshot", "desktop_music")])
+def test_no_extra_look_where_none_is_needed(names):
+    steps = Recovery()
+    for name in names:
+        steps.after(name, {}, "ok")
+    assert steps.before_finishing() == ""

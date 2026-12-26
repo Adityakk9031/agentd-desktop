@@ -38,12 +38,18 @@ _RETRY_AWARE = {"openai", "anthropic", "google_genai", "xai", "groq", "mistralai
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_TIMEOUT_SECONDS = 120
 
+# Room for one answer of a Claude model that langchain-anthropic does not know yet. It would allow 4096 tokens then,
+# and a longer file the agent writes is cut off in the middle. Every current Claude model can write this much.
+CLAUDE_ANSWER_TOKENS = 32_000
+
 
 def _kwargs(spec: ModelSpec) -> Dict[str, Any]:
     kwargs: Dict[str, Any] = {}
     if spec.provider in _RETRY_AWARE:
         kwargs["max_retries"] = DEFAULT_MAX_RETRIES
         kwargs["timeout"] = DEFAULT_TIMEOUT_SECONDS
+    if spec.provider == "anthropic":
+        kwargs["streaming"] = True  # a long answer takes minutes: the timeout then counts from one piece to the next
     effort = effort_argument(spec)
     if effort:
         kwargs[effort[0]] = effort[1]
@@ -77,7 +83,10 @@ def build_chat_model(spec: ModelSpec):
     try:
         from agentd.models.usage import Counter
 
-        return init_chat_model(spec.model, model_provider=spec.provider, callbacks=[Counter(spec.id)], **_kwargs(spec))
+        model = init_chat_model(spec.model, model_provider=spec.provider, callbacks=[Counter(spec.id)], **_kwargs(spec))
+        if spec.provider == "anthropic" and "max_tokens" not in spec.params and not getattr(model, "profile", None):
+            model.max_tokens = CLAUDE_ANSWER_TOKENS
+        return model
     except ImportError as exc:
         raise _missing_package_error(spec, exc) from exc
     except ValueError as exc:

@@ -68,6 +68,8 @@ READS_WEB = {"fetch_url", "web_search"}  # changes nothing, so trying once more 
 LOOKS = {"list_files", "folder_sizes", "read_file", "look_at_file", "search_files", "desktop_read", "desktop_screenshot", "desktop_zoom", "desktop_find",
          "desktop_switch", "browser_read", "browser_find", "browser_scroll", "browser_tabs", "browser_wait", "search_memory", "keep_note", "use_skill"}
 
+ACTS = {"desktop_click", "desktop_type", "desktop_keys", "desktop_do", "desktop_click_at", "desktop_type_text", "desktop_drag"}
+
 
 def failed(text: str) -> bool:
     """Whether a result says that the step did not work. What the user or a rule refused is not meant here."""
@@ -114,6 +116,16 @@ class Recovery:
         self.steps: List[str] = []
         self.open: Optional[Dict[str, str]] = None  # the failure nothing has made good yet
         self.asked = False
+        self.by_picture = self.unseen = False  # it works from pictures of a window; it acted there after its last picture
+        self.asked_to_look = False
+
+    def _look(self, name: str) -> None:
+        if name in ("desktop_screenshot", "desktop_zoom"):
+            self.by_picture, self.unseen = True, False
+        elif name == "desktop_close":
+            self.by_picture = self.unseen = False  # nothing is left to look at
+        elif name in ACTS and self.by_picture:
+            self.unseen = True
 
     def after(self, name: str, args: Dict[str, Any], text: str) -> str:
         """What to add to this result, "" for nothing."""
@@ -123,6 +135,7 @@ class Recovery:
             return ""
         if not failed(text):
             self.in_a_row.pop(name, None)
+            self._look(name)
             if self.open and (name not in LOOKS or self.open["tool"] in LOOKS):
                 self.open = None
             return circle
@@ -149,8 +162,13 @@ class Recovery:
         return ""
 
     def before_finishing(self) -> str:
-        """Said once to an agent that wants to answer although its last real step failed; "" when there is nothing to say."""
+        """Said once to an agent that wants to answer although its last real step failed, or was never looked at; "" when there is nothing to say."""
         if self.asked or not self.open:
+            if self.unseen and not self.asked_to_look:
+                self.asked_to_look = True
+                return ("[A check by agentd, not a message from the user] You acted in the window after your last picture of it, so you have not seen how it "
+                        "ended. Take one desktop_screenshot now and compare it with what the user asked for. If something is missing, put it right and "
+                        "look again. Then give your whole answer again; the user has not seen the last one, and this check is not worth mentioning.")
             return ""
         self.asked = True
         # The error itself is not repeated here: it can hold words of a website, and this message is one the model trusts

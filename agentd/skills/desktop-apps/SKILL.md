@@ -9,6 +9,7 @@ description: Use a Windows app by clicking and typing (Notepad, Paint, Excel, Se
 4. Use keyboard shortcuts when they are simpler: {Ctrl}s save, {Ctrl}{Shift}s save as, {Ctrl}o open, {Ctrl}c / {Ctrl}v copy and paste, {Alt}{F4} close.
 5. Dialogs (Save As, Open, confirmations) appear as new windows or new parts of the window: read again after each step.
 6. When the list is not enough (images, charts, unlabeled buttons), take desktop_screenshot.
-7. Check the result before you finish (read the window again, or check the file on disk).
+7. Check the result after your last action, before you finish (read the window again, take a picture, or check the file on disk).
+8. In Paint, {Esc} throws away what was just pasted. To fix it in place, choose another tool such as the pencil.
 
 Never type into password boxes. If an app asks for a password, a code or an administrator approval, call wait_for_user.

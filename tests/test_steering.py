@@ -117,3 +117,15 @@ async def test_typing_stops_and_says_how_far_it_got(notepad):  # noqa: F811
     assert result.startswith("PAUSED") and "said something new" in result and 0 < done < 200
     typed = len(re.search(r"(\d{8,})", await t["desktop_read"].ainvoke({})).group(1))
     assert typed == done
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", [{"stop_reason": "max_tokens"}, {"finish_reason": "length"}])
+async def test_a_step_that_was_cut_off_is_never_carried_out(workspace, why):
+    """Half a script looked like a whole one, or its text was missing: the same step failed nine times."""
+    cut = call("write_file", 1, path="long.py", content="print(1)\nprin")
+    cut.response_metadata = why
+    result, _ = await run(ActionGate(mode="auto"), cut, call("write_file", 2, path="part1.py", content="print(1)"), AIMessage(content="Done."))
+    assert not (workspace / "long.py").exists() and (workspace / "part1.py").exists()
+    assert any("cut off because it was too long" in words for words in [str(m.content) for m in SENT[1]])
+    assert result["final_answer"] == "Done."

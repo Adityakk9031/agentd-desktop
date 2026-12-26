@@ -337,6 +337,6 @@ async def test_steps_before_a_send_are_done_and_the_send_waits_for_its_own_quest
     box, send = re.search(r'textbox "Message" \[ref=(\w+)\]', shown)[1], re.search(r'button "Send message" \[ref=(\w+)\]', shown)[1]
     shown = await user.use("desktop_do", steps=[{"action": "type", "ref": box, "text": "hello"}, {"action": "click", "ref": send}])
     assert "Not done yet" in shown and "Send message" in shown and "Log: sent" not in shown
-    assert not any(question[0] == "send" for question in user.asked)
+    assert not user.asked  # filling in is not sending
     await user.use("desktop_click", ref=re.search(r'button "Send message" \[ref=(\w+)\]', shown)[1])
     assert user.asked[-1][0] == "send" and "Log: sent" in await user.use("desktop_read")

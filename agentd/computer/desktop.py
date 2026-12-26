@@ -1351,8 +1351,10 @@ def build_desktop_tools(gate: ActionGate) -> List[StructuredTool]:
         window = await w.run(lambda: _shown_name(_current_window()))
         clicked = {ref_name(step.ref) for step in steps if step.action == "click"} & set(w.on_page)
         free = {ref for ref in clicked if w.on_page[ref] in HARMLESS_KINDS or HARMLESS_BUTTON.search(await w.run(_label_of, ref))}
-        # Like single clicks: moving around on a website (closing a notice, skipping an advert) needs no question
-        only_waits = all(step.action not in ("click", "type", "keys") or (step.action == "click" and ref_name(step.ref) in free) for step in steps) \
+        free |= {ref_name(step.ref) for step in steps if step.action == "type" and w.on_page.get(ref_name(step.ref))
+                 and not ADDRESS_BAR.search(await w.run(_label_of, step.ref))}
+        # Like single steps: moving around on a website, and filling in what is not sent yet, needs no question
+        only_waits = all(step.action not in ("click", "type", "keys") or (step.action != "keys" and ref_name(step.ref) in free) for step in steps) \
             and not SIGN_IN_PAGE.search(window)
         if not only_waits and not await ask(f"Do {len(lines)} step{'s' if len(lines) > 1 else ''} in {window}", "\n".join(lines)):
             return "The user declined this action. Do not try it again; tell them what you wanted to do."

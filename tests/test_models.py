@@ -410,3 +410,14 @@ def test_a_model_that_refuses_effort_is_asked_again_without_it(clean_env):
         assert built == ["high", None] and current_effort() == "high"
     finally:
         reset_effort(token)
+
+
+def test_a_claude_model_the_library_does_not_know_may_still_write_long_files(clean_env, monkeypatch):
+    pytest.importorskip("langchain_anthropic")
+    from agentd.models.factory import CLAUDE_ANSWER_TOKENS, build_chat_model
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    model = build_chat_model(parse_spec("anthropic:claude-from-next-year"))
+    assert model.max_tokens == CLAUDE_ANSWER_TOKENS and model.streaming
+    chosen = build_chat_model(parse_spec({"model": "anthropic:claude-from-next-year", "max_tokens": 900}))
+    assert chosen.max_tokens == 900
